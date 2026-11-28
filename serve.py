@@ -1,0 +1,935 @@
+"""Servidor de Pizarra: archivos estáticos de web/ (con Range para el vídeo) + API de partidos.
+
+API
+  GET    /api/matches              lista de partidos
+  GET    /api/matches/<id>         ficha
+  PUT    /api/matches/<id>         editar ficha (JSON: title, competition, matchday, date, venue, teams, our, players, roster, context)
+  POST   /api/matches?title=...    subir vídeo (cuerpo = bytes del archivo) -> se encola el análisis
+  DELETE /api/matches/<id>         borrar un partido subido (no los de demostración)
+
+Uso: .venv/bin/python serve.py [puerto]
+"""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from analytics import dataset  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web"
+DATA = WEB / "data"
+UPLOADS = ROOT / "uploads"
+MATCHES = DATA / "matches.json"
+PY = sys.executable
+from analytics.profile import normalize as profile_normalize  # noqa: E402
+
+EDITABLE = {"title", "competition", "matchday", "date", "venue", "teams", "our", "players", "players_ref", "roster", "context", "profile", "credit", "feedback", "fix_no", "calibration", "role_names", "result"}
+
+lock = threading.Lock()
+jobs: "queue.Queue[str]" = queue.Queue()
+
+
+# ---------------- almacenamiento ----------------
+def load() -> list[dict]:
+    with lock:
+        return json.loads(MATCHES.read_text()) if MATCHES.exists() else []
+
+
+def save(matches: list[dict]) -> None:
+    tmp = MATCHES.with_suffix(".tmp")
+    tmp.write_text(json.dumps(matches, indent=2, ensure_ascii=False))
+    tmp.replace(MATCHES)
+
+
+def update(mid: str, **fields) -> dict | None:
+    with lock:
+        matches = json.loads(MATCHES.read_text()) if MATCHES.exists() else []
+        m = next((x for x in matches if x["id"] == mid), None)
+        if m is None:
+            return None
+        m.update(fields)
+        save(matches)
+        return m
+
+
+# ---------------- cola de análisis ----------------
+STAGES = {"transcode": (0.0, 0.08), "teams": (0.08, 0.15), "analysis": (0.15, 0.62), "post": (0.62, 0.97),
+          "export": (0.97, 1.0),
+          "calibrate": (0.0, 0.9), "recompute": (0.9, 1.0), "numbers": (0.0, 0.95)}
+# copia pública (tools/publish_public.py escribe edition.json): sin importar alineaciones de ESPN (sin licencia de uso)
+try:
+    PUBLIC_EDITION = json.loads((ROOT / "edition.json").read_text()).get("edition") == "public"
+except (OSError, ValueError):
+    PUBLIC_EDITION = False
+# lector de dorsales (Qwen3-VL en MLX): su entorno aparte en desarrollo; dentro de la app, el mismo Python
+NUMBERS_PY = ROOT / ".venv-vlm" / "bin" / "python"
+if not NUMBERS_PY.exists():
+    import importlib.util as _ilu
+    if _ilu.find_spec("mlx_vlm") is not None:
+        NUMBERS_PY = Path(sys.executable)
+NUMBERS_BUDGET_MIN = 45                                      # tope de tiempo de una lectura de dorsales
+
+
+# Informe en PDF generado en el servidor con un navegador sin ventana (el botón no depende del diálogo de impresión,
+# que no aparece en todos los navegadores, p. ej. el integrado en la app)
+CHROMES = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium",
+           "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+           "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]
+PDF_LOCK = threading.Lock()
+
+
+def report_pdf(mid: str, team: str, port: int) -> Path:
+    """PDF del informe (informe.html) de un partido y equipo; se reutiliza si los datos no han cambiado."""
+    chrome = next((c for c in CHROMES if Path(c).exists()), None) or shutil.which("google-chrome") or shutil.which("chromium")
+    if not chrome:
+        raise FileNotFoundError("No hay Chrome, Chromium, Edge ni Brave instalado para generar el PDF")
+    out = ROOT / "output" / mid / f"informe_{team}.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    deps = [DATA / f"{mid}.json", DATA / "matches.json", WEB / "informe.html", WEB / "assets" / "informe.js"]
+    newest = max((d.stat().st_mtime for d in deps if d.exists()), default=0)
+    if out.exists() and out.stat().st_mtime > newest:
+        return out
+    url = f"http://127.0.0.1:{port}/informe.html?id={mid}&team={team}"
+    with PDF_LOCK:
+        tmp = out.with_suffix(".tmp.pdf")
+        tmp.unlink(missing_ok=True)
+        subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+                        f"--user-data-dir={ROOT / 'output' / '.chrome-pdf'}", "--run-all-compositor-stages-before-draw",
+                        "--virtual-time-budget=60000", "--no-pdf-header-footer", f"--print-to-pdf={tmp}", url],
+                       capture_output=True, timeout=240)
+        if not tmp.exists() or tmp.stat().st_size < 10_000:
+            raise RuntimeError("El navegador no generó el PDF")
+        tmp.replace(out)
+    return out
+
+
+NEWS_JOB: dict = {"running": False, "last": None, "progress": None, "error": None}
+try:
+    from analytics import news as _news
+    NEWS_JOB["last"] = _news.last_run()
+except Exception:  # noqa: BLE001
+    pass
+
+
+def run_news_update() -> None:
+    """Lectura de noticias en segundo plano (tarda unos minutos con IA local)."""
+    from analytics import news
+    NEWS_JOB.update(running=True, error=None, progress="Leyendo noticias…")
+    try:
+        NEWS_JOB["last"] = news.update(log=lambda m: NEWS_JOB.__setitem__("progress", m.strip()))
+    except Exception as e:  # noqa: BLE001
+        NEWS_JOB["error"] = f"{type(e).__name__}: {e}"
+    finally:
+        NEWS_JOB.update(running=False, progress=None)
+
+
+def pd_timedelta_1():
+    import pandas as pd
+    return pd.Timedelta(days=1)
+
+
+def video_of(mid: str) -> Path:
+    up = UPLOADS / f"{mid}.mp4"
+    return up if up.exists() else ROOT / "sports" / "examples" / "soccer" / "data" / f"{mid}.mp4"
+
+
+def run_recalibration(mid: str) -> None:
+    """Calibración manual: flujo óptico de la cámara + anclas marcadas por el usuario."""
+    video = video_of(mid)
+    log = (ROOT / "output" / f"{mid}.calib.log").open("w")
+    m = next((x for x in load() if x["id"] == mid), {}) or {}
+    cal = m.get("calibration") or {}
+    # Sin elección guardada: varias anclas = cámara que se mueve (calibraciones antiguas); una = fija
+    default = "moving" if len(cal.get("anchors", [])) > 1 else "fixed"
+    mode = ["--fixed"] if cal.get("camera", default) == "fixed" else ["--reuse-camera"]
+    p = subprocess.Popen([PY, "recalibrate.py", mid, "--video", str(video), "--manual", *mode],
+                         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    buf, last = "", 0.0
+    while True:
+        chunk = p.stdout.read(256)
+        if not chunk:
+            break
+        log.write(chunk)
+        buf = (buf + chunk)[-2000:]
+        if time.time() - last > 1:
+            last = time.time()
+            m = re.findall(r"cámara:\s*(\d+)%", buf)
+            if m:
+                set_progress(mid, "calibrate", int(m[-1]) / 100)
+            elif "Calibración:" in buf:
+                set_progress(mid, "recompute", 0.5)
+    log.close()
+    if p.wait() != 0:
+        raise RuntimeError(f"La calibración falló; ver output/{mid}.calib.log")
+
+
+def send_report(rep: dict) -> dict:
+    """Informe anónimo (calidad o evaluación de modelos): al servidor del proyecto si está configurado (edition.json
+    «report_endpoint»); si no, correo listo para enviar a la dirección de contacto configurada (edition.json «contact»
+    o PIZARRA_CONTACT); sin ninguna de las dos, archivo en Descargas."""
+    try:
+        cfg = json.loads((ROOT / "edition.json").read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    endpoint, contact = cfg.get("report_endpoint"), cfg.get("contact") or os.environ.get("PIZARRA_CONTACT")
+    if endpoint:
+        import urllib.request
+        try:
+            req = urllib.request.Request(endpoint, data=json.dumps(rep).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "User-Agent": "Pizarra"})
+            urllib.request.urlopen(req, timeout=20).read()
+            return dict(sent=True, report_id=rep.get("report_id"))
+        except Exception:  # noqa: BLE001
+            pass                                          # sin conexión: correo o archivo
+    text = json.dumps(rep, ensure_ascii=False, separators=(",", ":"), default=str)
+    if contact:
+        from urllib.parse import quote
+        body = ("Informe anónimo de Pizarra (solo números, sin vídeo ni nombres). Pulsa Enviar.\n"
+                "Anonymous Pizarra report (numbers only, no video or names). Press Send.\n\n" + text)
+        subj = quote("Pizarra · informe anónimo " + str(rep.get("report_id")))
+        return dict(sent=False, mailto=f"mailto:{contact}?subject={subj}&body={quote(body)}")
+    dest = Path.home() / "Downloads" / f"pizarra-informe-{rep.get('report_id')}.json"
+    dest.write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str))
+    subprocess.run(["open", "-R", str(dest)])
+    return dict(sent=False, file=dest.name)
+
+
+def models_status() -> dict:
+    """¿Están los modelos? (MODELOS.md explica cómo descargarlos a mano en la carpeta models/)."""
+    M, C, D = ROOT / "models", ROOT / "models_coreml", ROOT / "sports" / "examples" / "soccer" / "data"
+    have = lambda *ps: any(p.exists() for p in ps)  # noqa: E731
+    hub = Path.home() / ".cache" / "huggingface" / "hub"
+    items = [
+        dict(id="detector", required=True, ok=have(M / "player_1024.mlpackage", C / "player_1024.mlpackage",
+                                                  M / "football-player-detection.pt", D / "football-player-detection.pt")),
+        dict(id="campo", required=True, ok=have(M / "pitch_640.mlpackage", C / "pitch_640.mlpackage",
+                                               M / "football-pitch-detection.pt", D / "football-pitch-detection.pt")),
+        dict(id="equipos", required=True, ok=have(M / "siglip-base-patch16-224", hub / "models--google--siglip-base-patch16-224"),
+             note="si falta, se descarga sola en el primer análisis (hace falta internet)"),
+        dict(id="dorsales", required=False, ok=have(M / "Qwen3-VL-4B-Instruct-4bit", M / "Qwen2.5-VL-7B-Instruct-4bit",
+                                                   hub / "models--mlx-community--Qwen3-VL-4B-Instruct-4bit",
+                                                   hub / "models--mlx-community--Qwen2.5-VL-7B-Instruct-4bit")),
+    ]
+    return dict(ok=all(i["ok"] for i in items if i["required"] and i["id"] != "equipos"), items=items)
+
+
+def ensure_models(mid: str) -> None:
+    """Si el entrenador sube un vídeo sin haber pulsado «Descargar modelos», se descargan aquí (una sola vez) en
+    lugar de fallar el análisis."""
+    if models_status()["ok"]:
+        return
+    from analytics import models_dl
+    if not models_dl.JOB.get("running"):
+        models_dl.start("analisis", os.environ.get("PIZARRA_MODELS_URL"))
+        time.sleep(1)
+    while models_dl.JOB.get("running"):
+        j = models_dl.JOB
+        set_progress(mid, "transcode", 1.0, step=f"Descargando los modelos de análisis, una sola vez "
+                                                f"({j.get('done', 0) / 1e9:.1f} de {max(j.get('total', 0), 1) / 1e9:.1f} GB)")
+        time.sleep(2)
+    if not models_status()["ok"]:
+        raise RuntimeError(models_dl.JOB.get("error") or "Faltan los modelos de análisis: pulsa «Descargar modelos»")
+
+
+def run_numbers(mid: str) -> str:
+    """Lee los dorsales con el modelo de visión local (tools/read_numbers.py), con tope de tiempo, y rehace la
+    exportación para que los nombres salgan encima de los jugadores. Devuelve el resumen de la lectura."""
+    video = video_of(mid)
+    log = (ROOT / "output" / f"{mid}.numbers.log").open("w")
+    p = subprocess.Popen([str(NUMBERS_PY), "-W", "ignore", "tools/read_numbers.py", mid, "--budget-min",
+                          str(NUMBERS_BUDGET_MIN)], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, bufsize=1)
+    buf, last, t0 = "", 0.0, time.time()
+    for chunk in p.stdout:                                   # por líneas: las de progreso son cortas
+        log.write(chunk); log.flush()
+        buf = (buf + chunk)[-3000:]
+        if time.time() - last > 2:
+            last = time.time()
+            m = re.findall(r"(\d+)/(\d+) · ", buf)
+            frac = int(m[-1][0]) / max(1, int(m[-1][1])) if m else 0.0
+            # el tope de tiempo manda si llega antes que el final
+            frac = max(frac, min(1.0, (time.time() - t0) / (NUMBERS_BUDGET_MIN * 60)))
+            set_progress(mid, "numbers", frac, step="Leyendo dorsales")
+    log.close()
+    if p.wait() != 0:
+        raise RuntimeError(f"La lectura de dorsales falló; ver output/{mid}.numbers.log")
+    done = re.findall(r"hecho: ([^\n]+)", buf)
+    meta_p = ROOT / "output" / mid / "meta.json"
+    vpath = (json.loads(meta_p.read_text()).get("video_path") if meta_p.exists() else None) or str(video)
+    subprocess.run([PY, "export_web.py", mid, "--video", vpath], cwd=ROOT, capture_output=True, text=True)
+    return done[-1].strip() if done else ""
+
+
+def set_progress(mid: str, stage: str, frac: float, step: str | None = None) -> None:
+    a, b = STAGES[stage]
+    update(mid, status="processing", stage=stage, step=step, progress=round(a + (b - a) * max(0, min(1, frac)), 3))
+
+
+# pasos tras la detección (analyze.py imprime "PASO: …"): tramo de la parte "post" que ocupa cada uno, medido en un
+# partido entero (la búsqueda del balón con zoom es lo más largo); la barra no retrocede aunque un paso no se ejecute
+POST_STEPS = [("Buscando el balón con zoom", 0.0, 0.62, r"balón con zoom:\s*(\d+)%"),
+              ("Siguiendo el movimiento de la cámara", 0.62, 0.70, r"movimiento de cámara:\s*(\d+)%"),
+              ("Uniendo los tramos de cada jugador", 0.70, 0.78, None),
+              ("Calibrando el campo automáticamente", 0.78, 0.84, None),
+              ("Calculando posiciones y métricas", 0.84, 0.93, None),
+              ("Detectando momentos tácticos", 0.93, 0.95, None),
+              ("Leyendo el marcador", 0.95, 0.97, None),
+              ("Buscando las alineaciones", 0.97, 0.98, None),
+              ("Puestos, dibujo y estilo de juego", 0.98, 1.0, None)]
+
+
+def post_progress(buf: str, cur: str | None) -> tuple[str | None, float | None]:
+    """Paso actual y fracción de la parte "post" según lo último que ha escrito analyze.py."""
+    steps = re.findall(r"PASO: ([^\n\r]+)", buf)
+    cur = steps[-1].strip() if steps else cur
+    for name, a, b, pat in POST_STEPS:
+        if cur == name:
+            m = re.findall(pat, buf) if pat else []
+            return cur, a + (b - a) * (int(m[-1]) / 100 if m else 0)
+    return cur, None
+
+
+def ffprobe_duration(path: Path) -> float:
+    """Duración del vídeo (analytics/media.probe: «ffmpeg -i», sin ffprobe)."""
+    from analytics.media import probe
+    return float(probe(path).get("duration") or 0.0)
+
+
+def browser_ready(src: Path) -> bool:
+    """¿El vídeo ya es H.264 yuv420p, de 1920 px de ancho como mucho y 30 fps como mucho? (lo habitual en
+    cámaras profesionales). Entonces basta con reempaquetarlo: segundos en vez de recodificar 90 minutos."""
+    from analytics.media import probe
+    st = probe(src)
+    return (st.get("codec") == "h264" and st.get("pix_fmt") == "yuv420p" and st.get("width", 9999) <= 1920
+            and 0 < st.get("fps", 0) <= 30.5)
+
+
+def transcode(mid: str, src: Path, dst: Path) -> None:
+    """H.264, máx. 1920 px de ancho, máx. 30 fps, sin audio: lo que reproduce cualquier navegador.
+    Si ya cumple, solo se reempaqueta (sin pérdida de calidad y en segundos)."""
+    dur = ffprobe_duration(src) or 1
+    if browser_ready(src):
+        cmd = ["ffmpeg", "-y", "-i", str(src), "-an", "-c:v", "copy", "-movflags", "+faststart",
+               "-progress", "pipe:1", "-nostats", str(dst)]
+    else:
+        cmd = ["ffmpeg", "-y", "-i", str(src), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+               "-pix_fmt", "yuv420p", "-vf", "scale='min(1920,iw)':-2,fps='min(30,source_fps)'",
+               "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(dst)]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    for line in p.stdout:
+        if line.startswith("out_time_us="):
+            try:
+                set_progress(mid, "transcode", int(line.split("=")[1]) / 1e6 / dur)
+            except ValueError:
+                pass
+    if p.wait() != 0:
+        raise RuntimeError("No se pudo convertir el vídeo (¿formato no soportado?)")
+
+
+def run_analysis(mid: str, video: Path) -> None:
+    log = (ROOT / "output" / f"{mid}.log").open("w")
+    p = subprocess.Popen([PY, "analyze.py", str(video)], cwd=ROOT, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, bufsize=1)
+    buf = ""
+    last = 0.0
+    cur_step, post_best = None, 0.0
+    while True:
+        chunk = p.stdout.read(512)
+        if not chunk:
+            break
+        log.write(chunk)
+        buf = (buf + chunk)[-2000:]
+        now = time.time()
+        if now - last < 1:
+            continue
+        last = now
+        cur_step, frac = post_progress(buf, cur_step)
+        m = re.findall(r"procesando:\s*(\d+)%", buf)
+        if cur_step and frac is not None:
+            post_best = max(post_best, frac)
+            set_progress(mid, "post", post_best, step=cur_step)
+        elif m:
+            set_progress(mid, "analysis", int(m[-1]) / 100)
+        elif "muestras para equipos" in buf:
+            set_progress(mid, "teams", 0.5)
+    log.close()
+    code = p.wait()
+    if code == 3:                                        # analyze.py: el campo no se reconoce
+        msg = re.findall(r"CALIBRATION_NEEDED: (.+)", buf)
+        raise CalibrationNeededError(msg[-1] if msg else "Hay que calibrar el campo a mano.")
+    if code != 0:
+        raise RuntimeError(f"El análisis falló; ver output/{mid}.log")
+
+
+class CalibrationNeededError(RuntimeError):
+    pass
+
+
+def try_official(mid: str, export: bool = False) -> dict:
+    """Importa alineaciones y sucesos oficiales (analytics/official.py). Pone el resultado si no hay marcador en el
+    vídeo y no se puso a mano. Devuelve un resumen o {error}. Con export=True rehace la exportación web."""
+    from analytics.official import import_for_match
+    m = next((x for x in load() if x["id"] == mid), None)
+    if not m:
+        return {"error": "Partido no encontrado"}
+    try:
+        res = import_for_match(m, ROOT / "output" / mid)
+    except Exception as e:  # noqa: BLE001
+        update(mid, official_error=str(e)[:200])
+        return {"error": str(e)[:200]}
+    fields = dict(official=dict(source="ESPN", event=res["event"], league=res["league"], formations=res["formations"],
+                                imported=datetime.now().isoformat(timespec="seconds")), official_error=None)
+    meta_p = ROOT / "output" / mid / "meta.json"
+    has_board = meta_p.exists() and bool((json.loads(meta_p.read_text()).get("scoreboard") or {}).get("score"))
+    if not has_board and not m.get("result_manual"):
+        fields["result"] = res["result"]
+    update(mid, **fields)
+    if export:
+        video = UPLOADS / f"{mid}.mp4"
+        meta = json.loads(meta_p.read_text()) if meta_p.exists() else {}
+        subprocess.run([PY, "export_web.py", mid, "--video", meta.get("video_path") or str(video)], cwd=ROOT,
+                       capture_output=True, text=True)
+    return res
+
+
+def worker() -> None:
+    while True:
+        kind, mid = jobs.get()
+        if kind == "numbers":
+            try:
+                res = run_numbers(mid)
+                update(mid, status="ready", stage=None, step=None, progress=1.0, numbers_read=res,
+                       numbers_at=datetime.now().isoformat(timespec="seconds"), numbers_error=None)
+            except Exception as e:  # noqa: BLE001
+                update(mid, status="ready", stage=None, step=None, progress=1.0, numbers_error=str(e)[:200])
+            finally:
+                jobs.task_done()
+            continue
+        if kind == "recalibrate":
+            try:
+                set_progress(mid, "calibrate", 0)
+                run_recalibration(mid)
+                update(mid, status="ready", stage=None, progress=1.0, recalibrated=datetime.now().isoformat(timespec="seconds"))
+            except Exception as e:  # noqa: BLE001
+                # el análisis anterior sigue siendo válido: se vuelve a "listo" con el aviso
+                update(mid, status="ready", stage=None, progress=1.0, calib_error=str(e))
+            finally:
+                jobs.task_done()
+            continue
+        try:
+            src = next(UPLOADS.glob(f"{mid}.orig*"))
+            video = UPLOADS / f"{mid}.mp4"
+            set_progress(mid, "transcode", 0)
+            transcode(mid, src, video)
+            # retransmisiones que encogen la imagen (anuncios, alineaciones): se recorta y amplía la ventana de juego
+            subprocess.run([PY, "tools/unsqueeze.py", str(video)], cwd=ROOT, capture_output=True, text=True)
+            ensure_models(mid)
+            set_progress(mid, "teams", 0)
+            run_analysis(mid, video)
+            set_progress(mid, "export", 0)
+            # alineaciones y sucesos oficiales (nombres encima de los jugadores, goles), si la ficha tiene fecha y equipos
+            if not PUBLIC_EDITION:
+                try_official(mid)
+            r = subprocess.run([PY, "export_web.py", mid, "--video", str(video)], cwd=ROOT,
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                raise RuntimeError("No se pudieron exportar los datos para la web")
+            update(mid, status="ready", stage=None, progress=1.0, processed=datetime.now().isoformat(timespec="seconds"))
+        except CalibrationNeededError as e:
+            update(mid, status="error", error=str(e), needs_calibration=True, stage=None)
+        except Exception as e:  # noqa: BLE001
+            update(mid, status="error", error=str(e), stage=None)
+        finally:
+            jobs.task_done()
+
+
+# ---------------- HTTP ----------------
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(WEB), **kw)
+
+    def log_message(self, fmt, *args):
+        # args[0] no siempre es texto (send_error pasa un HTTPStatus): fallaba y cortaba la conexión en vez de dar 404
+        if "/api/" in (str(args[0]) if args else ""):
+            super().log_message(fmt, *args)
+
+    # --- seguridad: solo peticiones dirigidas a este Mac (contra «DNS rebinding») y, las que cambian algo, solo
+    # desde la propia Pizarra (contra páginas de otras webs que intenten borrar o leer partidos)
+    LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        name = host.rsplit(":", 1)[0] if host.count(":") == 1 or host.startswith("[") else host
+        if name not in self.LOCAL_HOSTS:
+            self.send_error(403, "Host no permitido")
+            return False
+        if self.command not in ("GET", "HEAD", "OPTIONS"):
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            if origin and origin != "null":
+                o = urlparse(origin)
+                if o.scheme not in ("http", "https") or (o.hostname or "") not in self.LOCAL_HOSTS:
+                    self.send_error(403, "Origen no permitido")
+                    return False
+        return True
+
+    # --- utilidades
+    def _json(self, obj, code=200):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _err(self, code, msg):
+        body = msg.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _route(self):
+        u = urlparse(self.path)
+        parts = [p for p in u.path.split("/") if p]
+        return u, parts
+
+    # --- API
+    def do_GET(self):
+        u, parts = self._route()
+        if PUBLIC_EDITION and parts[:2] in (["api", "forecast"], ["api", "news"]):
+            return self._err(404, "No disponible en esta edición")
+        if parts == ["api", "version"]:
+            rd = lambda f: (ROOT / f).read_text().strip() if (ROOT / f).exists() else None  # noqa: E731
+            return self._json(dict(version=rd("VERSION"), build=rd(".version")))
+        if parts == ["api", "models"]:
+            from analytics import models_dl
+            return self._json(dict(models_status(), download=dict(models_dl.JOB)))
+        if parts == ["api", "dataset"]:
+            return self._json(dataset.load())
+        if parts[:2] == ["api", "forecast"]:
+            from analytics import forecast_service
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            kind = q.get("kind", "club")
+            if kind not in ("club", "intl"):
+                return self._err(400, "Tipo no válido")
+            fc = forecast_service.get(kind)
+            if parts[2:] == ["teams"]:
+                return self._json(dict(kind=kind, teams=[dict(key=k, name=n) for k, n in fc.teams],
+                                       data_until=str((fc.today - pd_timedelta_1()).date()),
+                                       reliability=forecast_service.BACKTEST[kind]))
+            home, away = q.get("home"), q.get("away")
+            if not home or not away or home == away:
+                return self._err(400, "Elige dos equipos distintos")
+            def num(v):
+                try:
+                    return max(-300.0, min(300.0, float(v)))
+                except (TypeError, ValueError):
+                    return 0.0
+            return self._json(fc.predict(home, away, q.get("neutral") in ("1", "true"),
+                                         num(q.get("adj_home")), num(q.get("adj_away"))))
+        if parts[:2] == ["api", "news"]:
+            from analytics import forecast_service, news
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if parts[2:] == ["status"]:
+                return self._json(NEWS_JOB)
+            facts = news.load_facts()
+            if q.get("team"):
+                fc = forecast_service.get(q.get("kind", "club"))
+                # los resultados son de competiciones masculinas: las bajas del equipo femenino no cuentan aquí
+                facts = [f for f in facts if f.get("category") != "femenino" and fc.matches_team(q["team"], f.get("team", ""))]
+            facts.sort(key=lambda f: f.get("date") or "", reverse=True)
+            return self._json(dict(facts=facts, status=NEWS_JOB))
+        if parts[:2] == ["api", "matches"]:
+            matches = load()
+            if len(parts) == 2:
+                return self._json(matches)
+            m = next((x for x in matches if x["id"] == parts[2]), None)
+            if not m:
+                return self._err(404, "Partido no encontrado")
+            if parts[3:] == ["report.pdf"]:
+                team = (parse_qs(u.query).get("team") or [m.get("our") or "A"])[0]
+                team = team if team in ("A", "B") else "A"
+                try:
+                    pdf = report_pdf(m["id"], team, self.server.server_address[1])
+                except Exception as e:  # noqa: BLE001
+                    return self._err(503, str(e))
+                tn = lambda k: ((m.get("teams") or {}).get(k) or {}).get("name") or k
+                name = f"Informe {tn('A')} - {tn('B')}.pdf"
+                from urllib.parse import quote as _q
+                body = pdf.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/pdf")
+                self.send_header("Content-Disposition", f"attachment; filename=\"informe.pdf\"; filename*=UTF-8''{_q(name)}")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            return self._json(m)
+        return super().do_GET()
+
+    def do_PUT(self):
+        u, parts = self._route()
+        if parts[:2] == ["api", "dataset"] and len(parts) == 3:
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            except json.JSONDecodeError:
+                return self._err(400, "JSON no válido")
+            it = dataset.update(parts[2], body.get("status"), body.get("H"))
+            return self._json(it) if it else self._err(404, "Muestra no encontrada")
+        if parts[:2] == ["api", "news"] and len(parts) == 3:
+            from analytics import news
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                f = news.set_status(parts[2], body.get("status"), body.get("importance"))
+            except (json.JSONDecodeError, ValueError) as e:
+                return self._err(400, str(e))
+            return self._json(f) if f else self._err(404, "Hecho no encontrado")
+        if parts[:2] != ["api", "matches"] or len(parts) != 3:
+            return self._err(404, "No encontrado")
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        except json.JSONDecodeError:
+            return self._err(400, "JSON no válido")
+        fields = {k: v for k, v in body.items() if k in EDITABLE}
+        if isinstance(fields.get("teams"), dict):
+            # Un color cambiado a mano deja de ser automático (el análisis ya no lo sobrescribe)
+            old = next((x for x in load() if x["id"] == parts[2]), {}) or {}
+            for k, t in fields["teams"].items():
+                prev = (old.get("teams") or {}).get(k, {})
+                if isinstance(t, dict) and t.get("color") and t.get("color") != prev.get("color"):
+                    t["auto_color"] = False
+                if isinstance(t, dict) and t.get("name") and t.get("name") != prev.get("name"):
+                    t["auto_name"] = False               # nombre puesto a mano: el marcador ya no lo cambia
+        if "result" in fields:                           # resultado final puesto a mano (retransmisión sin marcador)
+            r = fields["result"]
+            ok = isinstance(r, dict) and all(isinstance(r.get(k), int) and 0 <= r[k] <= 40 for k in ("A", "B"))
+            fields["result"] = {"A": r["A"], "B": r["B"]} if ok else None
+            fields["result_manual"] = bool(ok)
+        if "players_ref" in fields:                      # recuadro de cada nombre puesto a mano: [f, x1, y1, x2, y2]
+            r = fields["players_ref"]
+            fields["players_ref"] = {str(k)[:12]: [int(x) for x in v] for k, v in (r.items() if isinstance(r, dict) else [])
+                                     if isinstance(v, list) and len(v) == 5 and all(isinstance(x, (int, float)) for x in v)}
+        if "profile" in fields:                          # perfil del partido: medidas, formato y categoría
+            fields["profile"] = profile_normalize(fields["profile"])
+        if "context" in fields:                          # contexto del partido: validado y limpio (analytics/context.py)
+            from analytics.context import normalize
+            fields["context"] = normalize(fields["context"])
+        m = update(parts[2], **fields)
+        return self._json(m) if m else self._err(404, "Partido no encontrado")
+
+    def do_POST(self):
+        u, parts = self._route()
+        if PUBLIC_EDITION and parts[:2] in (["api", "forecast"], ["api", "news"]):
+            return self._err(404, "No disponible en esta edición")
+        if parts[:2] == ["api", "matches"] and len(parts) == 4 and parts[3] == "official" and PUBLIC_EDITION:
+            return self._err(404, "No disponible en esta edición")
+        if parts[:2] == ["api", "matches"] and len(parts) == 4 and parts[3] == "official":
+            res = try_official(parts[2], export=True)
+            return self._err(422, res["error"]) if "error" in res else self._json(res)
+        if parts == ["api", "ask"]:
+            from analytics import ask
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            except json.JSONDecodeError:
+                return self._err(400, "JSON no válido")
+            m = next((x for x in load() if x["id"] == body.get("id")), None)
+            q = str(body.get("q") or "").strip()[:300]
+            if not m or not q:
+                return self._err(400, "Falta el partido o la pregunta")
+            teams = {k: (m.get("teams") or {}).get(k, {}).get("name") or k for k in "AB"}
+            return self._json(ask.translate(q, teams, m.get("our") or "A"))
+        if parts == ["api", "news", "update"]:
+            if NEWS_JOB.get("running"):
+                return self._json(NEWS_JOB, 202)
+            threading.Thread(target=run_news_update, daemon=True).start()
+            return self._json(dict(NEWS_JOB, running=True), 202)
+        if parts == ["api", "dataset", "propagate"]:
+            clip = parse_qs(u.query).get("clip", [""])[0]
+            return self._json({"updated": dataset.propagate(clip)})
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "reanalyze":
+            # volver a analizar desde el vídeo original (p. ej. tras cambiar el campo o el formato del partido)
+            mid = parts[2]
+            m = next((x for x in load() if x["id"] == mid), None)
+            if m is None or m.get("demo"):
+                return self._err(404, "Partido no encontrado")
+            if m.get("status") in ("queued", "processing"):
+                return self._err(409, "El partido ya se está procesando")
+            if not any(UPLOADS.glob(f"{mid}.orig*")):
+                return self._err(409, "No está el vídeo original para volver a analizarlo")
+            m = update(mid, status="queued", stage=None, progress=0.0, error=None, needs_calibration=False)
+            jobs.put(("analyze", mid))
+            return self._json(m, 202)
+        if parts[:3] == ["api", "models", "download"] and len(parts) == 4:
+            # descarga de modelos con un clic desde las Releases de GitHub (analytics/models_dl.py)
+            from analytics import models_dl
+            group = parts[3]
+            if group not in models_dl.manifest()["groups"]:
+                return self._err(404, "Grupo de modelos desconocido")
+            if not models_dl.start(group, os.environ.get("PIZARRA_MODELS_URL")):
+                return self._err(409, "Ya hay una descarga en marcha")
+            return self._json(dict(models_dl.JOB), 202)
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "report":
+            # informe anónimo de calidad: al servidor del proyecto si está configurado (edition.json
+            # «report_endpoint»); si no, correo listo para enviar a la dirección de contacto configurada
+            # (edition.json «contact» o PIZARRA_CONTACT); sin ninguna de las dos, archivo en Descargas
+            mid = parts[2]
+            if not (ROOT / "output" / mid / "meta.json").exists():
+                return self._err(404, "Partido no encontrado")
+            from tools.bench_report import build as _bench
+            rep = _bench(mid)
+            rep["report_id"] = secrets.token_hex(6)
+            return self._json(send_report(rep))
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "fixhint":
+            # pista para las correcciones de 1 minuto: parecido de los dos recortes (analytics/fixhint.py)
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            pairs = (body.get("pairs") or [])[:30]
+            video = video_of(parts[2])
+            if not video.exists():
+                return self._err(404, "Vídeo no encontrado")
+            try:
+                from analytics import fixhint
+                return self._json(dict(scores=fixhint.scores(video, pairs)))
+            except Exception as e:  # noqa: BLE001
+                return self._err(500, f"No se pudo calcular la pista: {e}"[:200])
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "gps":
+            # comparar un jugador con su GPS (GPX/TCX del reloj o chaleco), en este Mac (tools/gps_compare.py)
+            mid = parts[2]
+            if not (ROOT / "output" / mid / "tracks.csv").exists():
+                return self._err(404, "Partido no encontrado")
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            import tempfile
+            from tools import gps_compare
+            suffix = ".tcx" if str(body.get("filename", "")).lower().endswith(".tcx") else ".gpx"
+            with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False) as fh:
+                fh.write(body.get("text") or "")
+            try:
+                res = gps_compare.compare(mid, str(body.get("player") or ""), Path(fh.name), body.get("start") or None)
+            except SystemExit as e:
+                return self._err(400, str(e))
+            except Exception:  # noqa: BLE001
+                return self._err(400, "No se pudo leer el archivo: tiene que ser el GPX o TCX de la sesión")
+            finally:
+                Path(fh.name).unlink(missing_ok=True)
+            return self._json(dict(result=res, text=gps_compare.explain(res)))
+        if parts == ["api", "federated"]:
+            # evaluación federada (experimental): modelos probados con los puntos marcados a mano en este Mac
+            r = subprocess.run([PY, "-W", "ignore", "tools/federated_eval.py"], cwd=ROOT, capture_output=True, text=True,
+                               timeout=1800)
+            try:
+                rep = json.loads(r.stdout[r.stdout.index("{"):])
+            except ValueError:
+                return self._err(500, "No se pudo hacer la prueba")
+            return self._json(rep)
+        if parts == ["api", "report", "send"]:
+            rep = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if rep.get("kind") not in ("federated_eval", "gps_eval"):
+                return self._err(400, "Informe no válido")
+            return self._json(send_report(rep))
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "share":
+            # «Compartir para mejorar Pizarra»: paquete anónimo en Descargas (tools/share_contribution.py)
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if body.get("accepted") is not True:
+                return self._err(400, "Hay que aceptar el acuerdo de aportación de datos")
+            mid = parts[2]
+            if not (DATA / f"{mid}.json").exists():
+                return self._err(404, "Partido no encontrado")
+            r = subprocess.run([PY, "-W", "ignore", "tools/share_contribution.py", mid], cwd=ROOT, capture_output=True,
+                               text=True, timeout=600)
+            path = (r.stdout.strip().splitlines() or [""])[-1]
+            if r.returncode != 0 or not path.endswith(".zip"):
+                return self._err(500, "No se pudo preparar el paquete")
+            subprocess.run(["open", "-R", path])                 # enseñarlo en el Finder
+            return self._json(dict(ok=True, path=path, name=Path(path).name))
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "numbers":
+            # leer los dorsales con el modelo de visión local: nombres encima de los jugadores sin alineación oficial
+            mid = parts[2]
+            m = next((x for x in load() if x["id"] == mid), None)
+            if m is None:
+                return self._err(404, "Partido no encontrado")
+            if m.get("status") != "ready":
+                return self._err(409, "El partido todavía se está procesando")
+            if not NUMBERS_PY.exists():
+                return self._err(501, "Falta el modelo de visión (.venv-vlm): ver SETUP.md")
+            m = update(mid, status="processing", stage="numbers", step="Leyendo dorsales", progress=0.0,
+                       numbers_error=None)
+            jobs.put(("numbers", mid))
+            return self._json(m, 202)
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "recalibrate":
+            mid = parts[2]
+            m = next((x for x in load() if x["id"] == mid), None)
+            if m is None:
+                return self._err(404, "Partido no encontrado")
+            if m.get("status") != "ready":
+                return self._err(409, "El partido todavía se está procesando")
+            total = sum(len(a.get("points", [])) for a in (m.get("calibration") or {}).get("anchors", []))
+            if total < 4:
+                return self._err(400, "Hacen falta al menos 4 puntos marcados en total")
+            m = update(mid, status="processing", stage="calibrate", progress=0.0, calib_error=None)
+            jobs.put(("recalibrate", mid))
+            return self._json(m, 202)
+        if parts != ["api", "matches"]:
+            return self._err(404, "No encontrado")
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        length = int(self.headers.get("Content-Length", 0))
+        if length <= 0:
+            return self._err(400, "Falta el vídeo")
+        name = q.get("filename", "video.mp4")
+        ext = Path(name).suffix.lower() or ".mp4"
+        if ext not in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm"}:
+            return self._err(400, "Formato de vídeo no soportado")
+        mid = datetime.now().strftime("p%Y%m%d_%H%M%S_") + secrets.token_hex(2)
+        UPLOADS.mkdir(exist_ok=True)
+        dst = UPLOADS / f"{mid}.orig{ext}"
+        with dst.open("wb") as f:
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                f.write(chunk)
+                remaining -= len(chunk)
+        if remaining > 0:
+            dst.unlink(missing_ok=True)
+            return self._err(400, "Subida incompleta")
+
+        def team(k, default_color):
+            return {"name": q.get(f"team{k}", "").strip() or ("Equipación clara" if k == "A" else "Equipación oscura"),
+                    "color": q.get(f"color{k}", default_color)}
+        m = dict(id=mid, demo=False, title=q.get("title", "").strip() or Path(name).stem,
+                 competition=q.get("competition", "").strip(), matchday=int(q["matchday"]) if q.get("matchday", "").isdigit() else None,
+                 date=q.get("date") or None, venue=q.get("venue", "").strip(),
+                 credit=q.get("credit", "").strip(),
+                 teams={"A": team("A", "#3b82f6"), "B": team("B", "#ef4444")},
+                 our=q.get("our", "A") if q.get("our") in ("A", "B") else "A", players={},
+                 profile=profile_normalize({k: q.get(k) for k in ("format", "age_group", "length", "width")
+                                            if q.get(k) not in (None, "")}),
+                 created=datetime.now().isoformat(timespec="seconds"), filename=name,
+                 status="queued", stage=None, progress=0.0)
+        with lock:
+            matches = json.loads(MATCHES.read_text()) if MATCHES.exists() else []
+            matches.append(m)
+            save(matches)
+        jobs.put(("analyze", mid))
+        return self._json(m, 201)
+
+    def do_DELETE(self):
+        u, parts = self._route()
+        if parts[:2] != ["api", "matches"] or len(parts) != 3:
+            return self._err(404, "No encontrado")
+        mid = parts[2]
+        with lock:
+            matches = json.loads(MATCHES.read_text()) if MATCHES.exists() else []
+            m = next((x for x in matches if x["id"] == mid), None)
+            if m is None:
+                return self._err(404, "Partido no encontrado")
+            if m.get("demo"):
+                return self._err(403, "Los clips de demostración no se pueden borrar")
+            if m.get("status") in ("queued", "processing"):
+                return self._err(409, "Espera a que termine el análisis")
+            matches.remove(m)
+            save(matches)
+        for p in [*UPLOADS.glob(f"{mid}.*"), DATA / f"{mid}.json", DATA / f"{mid}.mp4", DATA / f"{mid}.jpg", ROOT / "output" / f"{mid}.log"]:
+            p.unlink(missing_ok=True)
+        shutil.rmtree(ROOT / "output" / mid, ignore_errors=True)
+        return self._json({"deleted": mid})
+
+    # --- estáticos con Range
+    def send_head(self):
+        rng = self.headers.get("Range")
+        path = self.translate_path(self.path)
+        # datos de partidos comprimidos: un JSON de partido entero pesa decenas de MB y comprime 5-8 veces
+        if (not rng and path.endswith(".json") and os.path.isfile(path) and os.path.getsize(path) > 256 * 1024
+                and "gzip" in (self.headers.get("Accept-Encoding") or "")):
+            gz = path + ".gz"
+            if not os.path.isfile(gz) or os.path.getmtime(gz) < os.path.getmtime(path):
+                import gzip
+                tmp = gz + ".tmp"
+                with open(path, "rb") as fi, gzip.open(tmp, "wb", compresslevel=6) as fo:
+                    shutil.copyfileobj(fi, fo, 1 << 20)
+                os.replace(tmp, gz)
+            f = open(gz, "rb")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(os.path.getsize(gz)))
+            self.end_headers()
+            return f
+        if not rng or not os.path.isfile(path):
+            return super().send_head()
+        m = re.match(r"bytes=(\d*)-(\d*)", rng)
+        size = os.path.getsize(path)
+        start = int(m.group(1)) if m and m.group(1) else 0
+        end = min(int(m.group(2)) if m and m.group(2) else size - 1, size - 1)
+        f = open(path, "rb")
+        f.seek(start)
+        self.send_response(206)
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        self._remaining = end - start + 1
+        return f
+
+    def copyfile(self, source, outputfile):
+        remaining = getattr(self, "_remaining", None)
+        if remaining is None:
+            return super().copyfile(source, outputfile)
+        try:
+            while remaining > 0:
+                chunk = source.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                outputfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        self._remaining = None
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+def resume_pending() -> None:
+    """Al arrancar, vuelve a encolar los partidos que quedaron a medias."""
+    for m in load():
+        if m.get("status") in ("queued", "processing"):
+            if m.get("stage") in ("calibrate", "recompute"):
+                update(m["id"], status="ready", stage=None, progress=1.0, calib_error="Calibración interrumpida; vuelve a aplicarla")
+            elif m.get("stage") == "numbers":                # lo leído ya está guardado (caché): se puede seguir
+                update(m["id"], status="ready", stage=None, step=None, progress=1.0,
+                       numbers_error="Lectura de dorsales interrumpida; vuelve a lanzarla para seguir")
+            elif any(UPLOADS.glob(f"{m['id']}.orig*")):
+                update(m["id"], status="queued", progress=0.0, stage=None)
+                jobs.put(("analyze", m["id"]))
+            else:
+                update(m["id"], status="error", error="Vídeo original no encontrado")
+
+
+if __name__ == "__main__":
+    from analytics.media import ensure_on_path
+    ensure_on_path()                                      # ffmpeg de la app si el Mac no tiene uno
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8795
+    DATA.mkdir(parents=True, exist_ok=True)
+    threading.Thread(target=worker, daemon=True).start()
+    resume_pending()
+    print(f"Pizarra en http://localhost:{port}")
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

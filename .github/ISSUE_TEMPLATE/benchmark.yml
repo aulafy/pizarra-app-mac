@@ -1,0 +1,32 @@
+name: Resultado de benchmark · Benchmark result
+description: Comparte el informe anónimo de un análisis (sin vídeo ni nombres) · Share the anonymous report of an analysis (no video, no names)
+title: "[benchmark] "
+labels: ["benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Genera el informe con `.venv/bin/python tools/bench_report.py <id>` y pégalo abajo.
+        **Revisa que no haya nada que identifique a nadie** (ni nombres, ni lugares, ni fechas).
+  - type: textarea
+    id: informe
+    attributes:
+      label: Informe
+      description: Lo que imprime tools/bench_report.py
+    validations:
+      required: true
+  - type: dropdown
+    id: camara
+    attributes:
+      label: Tipo de cámara
+      options: ["Fija en trípode", "Fija en altura (torre, grada alta)", "Operador que sigue el balón", "Cámara automática (Veo, Pixellot...)", "Retransmisión de TV", "Móvil", "Otra"]
+  - type: dropdown
+    id: campo
+    attributes:
+      label: Campo
+      options: ["Césped natural", "Césped artificial", "Tierra", "Pabellón / sala"]
+  - type: input
+    id: notas
+    attributes:
+      label: Notas
+      description: "Ej.: grada a 4 m, de noche con focos, fútbol 7, lluvia..."

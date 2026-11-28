@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "pizarra": {
+      "command": ".venv/bin/python",
+      "args": ["-W", "ignore", "tools/pizarra_mcp.py"]
+    }
+  }
+}

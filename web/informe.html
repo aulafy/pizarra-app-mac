@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pizarra · Informe</title>
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/brand.css">
+  <link rel="stylesheet" href="assets/informe.css">
+  <script src="assets/edition.js"></script>
+  <script src="assets/i18n-en.js"></script>
+  <script src="assets/i18n-en-extra.js"></script>
+  <script src="assets/i18n.js"></script>
+</head>
+<body>
+  <header class="topbar no-print"></header>
+
+  <div class="actions no-print">
+    <div class="seg" id="teamSeg"></div>
+    <div class="spacer"></div>
+    <button class="btn" id="copyLink">Copiar enlace</button>
+    <button class="btn primary" id="pdfBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
+      Descargar PDF
+    </button>
+  </div>
+
+  <main class="report" id="report">
+    <section class="sheet">
+      <div class="r-head">
+        <div class="r-brand"><img src="assets/logo.svg" alt="" width="26" height="26"><span>Pizarra</span><em>Informe de partido</em></div>
+        <div class="r-meta" id="rMeta"></div>
+      </div>
+      <div class="r-teams" id="rTeams"></div>
+      <div class="kpi-grid" id="kpis"></div>
+    </section>
+
+    <section class="sheet">
+      <h2>Comparativa de equipos</h2>
+      <div class="compare" id="compare"></div>
+      <p class="caption">Físico por jugador y 90 minutos medidos (la cámara no enseña siempre a todos, y solo cuenta el
+        tiempo en que la calibración del campo sigue bien el movimiento de la cámara). Dominio
+        territorial: parte del tiempo con balón en el último tercio. Pase progresivo: acerca el balón a la portería rival
+        al menos 10 m y un 25 % de lo que faltaba. Los pases son los completados (los fallados cuentan como pérdidas).</p>
+      <h3>Posesión a lo largo del partido</h3>
+      <canvas id="possChart" class="chart"></canvas>
+      <p class="caption" id="possCaption"></p>
+      <h3 id="physTitle">Intensidad a lo largo del partido</h3>
+      <canvas id="physChart" class="chart"></canvas>
+      <p class="caption" id="physCaption"></p>
+    </section>
+
+    <section class="sheet">
+      <h2>Posiciones medias y red de pases · <span id="netTeam"></span></h2>
+      <div class="two">
+        <canvas id="network" class="pitch-canvas"></canvas>
+        <div>
+          <p class="caption">Cada círculo es un puesto del dibujo en su posición media, atacando hacia la derecha (si no hay datos por puesto, cada jugador); su tamaño, los pases en los que participa. Las líneas unen los puestos que se pasaron el balón, más gruesas cuantos más pases.</p>
+          <h3>Destacados</h3>
+          <div class="highlights" id="highlights"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sheet">
+      <h2>Momentos a revisar · <span id="momTeamName"></span></h2>
+      <div class="mom-summary" id="momSummary"></div>
+      <div class="mom-list" id="momReport"></div>
+      <p class="caption">Detectados automáticamente a partir de las posiciones medidas: equipo partido (más de 35 m entre líneas sin balón), línea defensiva desalineada (más de 7 m de escalón con el balón en campo propio), hueco entre centrales (más de 18 m), inferioridad junto al balón (2 o más rivales de más en 15 m), pérdidas sin presión y repliegues lentos. Se excluyen los que el entrenador ha descartado.</p>
+    </section>
+
+    <section class="sheet" id="rolesSheet" hidden>
+      <h2>Dibujo y puestos · <span id="rolesTeam"></span></h2>
+      <div class="two">
+        <canvas id="rolesPitch" class="pitch-canvas"></canvas>
+        <div>
+          <p class="r-form" id="rolesForm"></p>
+          <p class="caption" id="rolesSub"></p>
+          <div class="table-wrap"><table class="ptable" id="rolesTable"></table></div>
+        </div>
+      </div>
+      <p class="caption">Cada jugador de campo ocupa en cada instante un puesto según su posición respecto a sus compañeros; el dibujo es la plantilla táctica más parecida a esas posiciones. Hay datos por puesto aunque no se sepa quién es cada jugador. Solo cuentan los instantes con el equipo casi completo a la vista.</p>
+    </section>
+
+    <section class="sheet">
+      <h2>Rendimiento físico · <span id="tableTeam"></span></h2>
+      <p class="caption" id="ptableNote"></p>
+      <div class="table-wrap"><table class="ptable" id="ptable"></table></div>
+      <p class="caption">Alta intensidad: por encima de 19,8 km/h. Sprint: por encima de 25,2 km/h durante al menos 1 s. Velocidad punta: máximo de la media en 1 s.</p>
+    </section>
+
+    <section class="sheet">
+      <h2>Forma del equipo</h2>
+      <canvas id="shapeChart" class="chart"></canvas>
+      <p class="caption">Anchura (de banda a banda) y profundidad (de la línea más retrasada a la más adelantada) de los jugadores de campo, sin porteros. Media móvil.</p>
+      <h3>Cronología de pases y pérdidas</h3>
+      <div class="events" id="events"></div>
+    </section>
+
+    <section class="sheet method">
+      <h2>Cómo se han calculado estos datos</h2>
+      <p>Pizarra detecta a los jugadores, el balón y las líneas del campo en cada fotograma del vídeo, sigue a cada jugador y convierte su posición en la pantalla en metros sobre un campo de 105 × 68 m. Los equipos se separan por el color de la camiseta.</p>
+      <ul>
+        <li><b>Posesión, pases y pérdidas</b> se estiman según qué jugador está más cerca del balón (a menos de 1,5 m). Son orientativos: conviene comprobar las jugadas clave en el vídeo.</li>
+        <li><b>Nombres de los jugadores</b>: salen de los dorsales leídos («#7», solo cerca de donde se leyó el número) o de los que pone el entrenador en el análisis. El resto lleva una etiqueta automática (A01, B07…); si un jugador se pierde de vista y vuelve a aparecer puede recibir una etiqueta nueva.</li>
+        <li><b>Calidad de los datos de este partido</b>: <span id="quality"></span></li>
+      </ul>
+      <p class="foot" id="foot"></p>
+    </section>
+  </main>
+
+  <script src="assets/common.js"></script>
+  <script src="assets/informe.js"></script>
+  <script src="assets/tour.js"></script>
+</body>
+</html>

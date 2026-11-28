@@ -1,0 +1,449 @@
+{
+ "pitch": {
+  "length": 105.0,
+  "width": 68.0
+ },
+ "points": [
+  {
+   "id": "c_tl",
+   "x": 0,
+   "y": 0,
+   "name": "Córner arriba a la izquierda",
+   "group": "Córners"
+  },
+  {
+   "id": "c_bl",
+   "x": 0,
+   "y": 68.0,
+   "name": "Córner abajo a la izquierda",
+   "group": "Córners"
+  },
+  {
+   "id": "c_tr",
+   "x": 105.0,
+   "y": 0,
+   "name": "Córner arriba a la derecha",
+   "group": "Córners"
+  },
+  {
+   "id": "c_br",
+   "x": 105.0,
+   "y": 68.0,
+   "name": "Córner abajo a la derecha",
+   "group": "Córners"
+  },
+  {
+   "id": "pb_l_gt",
+   "x": 0,
+   "y": 13.84,
+   "name": "Área grande izquierda: línea de gol, arriba",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "pb_l_ft",
+   "x": 16.5,
+   "y": 13.84,
+   "name": "Área grande izquierda: esquina de arriba",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "pb_l_fb",
+   "x": 16.5,
+   "y": 54.16,
+   "name": "Área grande izquierda: esquina de abajo",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "pb_l_gb",
+   "x": 0,
+   "y": 54.16,
+   "name": "Área grande izquierda: línea de gol, abajo",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "ga_l_gt",
+   "x": 0,
+   "y": 24.84,
+   "name": "Área pequeña izquierda: línea de gol, arriba",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "ga_l_ft",
+   "x": 5.5,
+   "y": 24.84,
+   "name": "Área pequeña izquierda: esquina de arriba",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "ga_l_fb",
+   "x": 5.5,
+   "y": 43.16,
+   "name": "Área pequeña izquierda: esquina de abajo",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "ga_l_gb",
+   "x": 0,
+   "y": 43.16,
+   "name": "Área pequeña izquierda: línea de gol, abajo",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "ps_l",
+   "x": 11.0,
+   "y": 34.0,
+   "name": "Punto de penalti izquierda",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "arc_l_t",
+   "x": 16.5,
+   "y": 26.688,
+   "name": "Media luna izquierda: corte de arriba con el área",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "arc_l_b",
+   "x": 16.5,
+   "y": 41.312,
+   "name": "Media luna izquierda: corte de abajo con el área",
+   "group": "Área izquierda"
+  },
+  {
+   "id": "pb_r_gt",
+   "x": 105.0,
+   "y": 13.84,
+   "name": "Área grande derecha: línea de gol, arriba",
+   "group": "Área derecha"
+  },
+  {
+   "id": "pb_r_ft",
+   "x": 88.5,
+   "y": 13.84,
+   "name": "Área grande derecha: esquina de arriba",
+   "group": "Área derecha"
+  },
+  {
+   "id": "pb_r_fb",
+   "x": 88.5,
+   "y": 54.16,
+   "name": "Área grande derecha: esquina de abajo",
+   "group": "Área derecha"
+  },
+  {
+   "id": "pb_r_gb",
+   "x": 105.0,
+   "y": 54.16,
+   "name": "Área grande derecha: línea de gol, abajo",
+   "group": "Área derecha"
+  },
+  {
+   "id": "ga_r_gt",
+   "x": 105.0,
+   "y": 24.84,
+   "name": "Área pequeña derecha: línea de gol, arriba",
+   "group": "Área derecha"
+  },
+  {
+   "id": "ga_r_ft",
+   "x": 99.5,
+   "y": 24.84,
+   "name": "Área pequeña derecha: esquina de arriba",
+   "group": "Área derecha"
+  },
+  {
+   "id": "ga_r_fb",
+   "x": 99.5,
+   "y": 43.16,
+   "name": "Área pequeña derecha: esquina de abajo",
+   "group": "Área derecha"
+  },
+  {
+   "id": "ga_r_gb",
+   "x": 105.0,
+   "y": 43.16,
+   "name": "Área pequeña derecha: línea de gol, abajo",
+   "group": "Área derecha"
+  },
+  {
+   "id": "ps_r",
+   "x": 94.0,
+   "y": 34.0,
+   "name": "Punto de penalti derecha",
+   "group": "Área derecha"
+  },
+  {
+   "id": "arc_r_t",
+   "x": 88.5,
+   "y": 26.688,
+   "name": "Media luna derecha: corte de arriba con el área",
+   "group": "Área derecha"
+  },
+  {
+   "id": "arc_r_b",
+   "x": 88.5,
+   "y": 41.312,
+   "name": "Media luna derecha: corte de abajo con el área",
+   "group": "Área derecha"
+  },
+  {
+   "id": "mid_t",
+   "x": 52.5,
+   "y": 0,
+   "name": "Línea de medio campo con la banda de arriba",
+   "group": "Medio campo"
+  },
+  {
+   "id": "mid_b",
+   "x": 52.5,
+   "y": 68.0,
+   "name": "Línea de medio campo con la banda de abajo",
+   "group": "Medio campo"
+  },
+  {
+   "id": "cc_t",
+   "x": 52.5,
+   "y": 24.85,
+   "name": "Círculo central: corte de arriba con la línea",
+   "group": "Medio campo"
+  },
+  {
+   "id": "cc_b",
+   "x": 52.5,
+   "y": 43.15,
+   "name": "Círculo central: corte de abajo con la línea",
+   "group": "Medio campo"
+  },
+  {
+   "id": "center",
+   "x": 52.5,
+   "y": 34.0,
+   "name": "Centro del campo",
+   "group": "Medio campo"
+  },
+  {
+   "id": "cc_l",
+   "x": 43.35,
+   "y": 34.0,
+   "name": "Círculo central: punto más a la izquierda",
+   "group": "Medio campo"
+  },
+  {
+   "id": "cc_r",
+   "x": 61.65,
+   "y": 34.0,
+   "name": "Círculo central: punto más a la derecha",
+   "group": "Medio campo"
+  }
+ ],
+ "lines": [
+  {
+   "id": "ln_banda_lejos",
+   "name": "Banda del fondo (lejos de la cámara)",
+   "axis": "y",
+   "value": 0.0,
+   "seg": [
+    [
+     0,
+     0
+    ],
+    [
+     105.0,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "ln_banda_cerca",
+   "name": "Banda cercana (junto a la cámara)",
+   "axis": "y",
+   "value": 68.0,
+   "seg": [
+    [
+     0,
+     68.0
+    ],
+    [
+     105.0,
+     68.0
+    ]
+   ]
+  },
+  {
+   "id": "ln_medio",
+   "name": "Línea de medio campo",
+   "axis": "x",
+   "value": 52.5,
+   "seg": [
+    [
+     52.5,
+     0
+    ],
+    [
+     52.5,
+     68.0
+    ]
+   ]
+  },
+  {
+   "id": "ln_gol_izq",
+   "name": "Línea de gol izquierda",
+   "axis": "x",
+   "value": 0.0,
+   "seg": [
+    [
+     0,
+     0
+    ],
+    [
+     0,
+     68.0
+    ]
+   ]
+  },
+  {
+   "id": "ln_gol_der",
+   "name": "Línea de gol derecha",
+   "axis": "x",
+   "value": 105.0,
+   "seg": [
+    [
+     105.0,
+     0
+    ],
+    [
+     105.0,
+     68.0
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_izq",
+   "name": "Área grande izquierda: línea frontal",
+   "axis": "x",
+   "value": 16.5,
+   "seg": [
+    [
+     16.5,
+     13.84
+    ],
+    [
+     16.5,
+     54.16
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_der",
+   "name": "Área grande derecha: línea frontal",
+   "axis": "x",
+   "value": 88.5,
+   "seg": [
+    [
+     88.5,
+     13.84
+    ],
+    [
+     88.5,
+     54.16
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_izq_lejos",
+   "name": "Área grande izquierda: lateral del fondo",
+   "axis": "y",
+   "value": 13.84,
+   "seg": [
+    [
+     0,
+     13.84
+    ],
+    [
+     16.5,
+     13.84
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_izq_cerca",
+   "name": "Área grande izquierda: lateral cercano",
+   "axis": "y",
+   "value": 54.16,
+   "seg": [
+    [
+     0,
+     54.16
+    ],
+    [
+     16.5,
+     54.16
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_der_lejos",
+   "name": "Área grande derecha: lateral del fondo",
+   "axis": "y",
+   "value": 13.84,
+   "seg": [
+    [
+     88.5,
+     13.84
+    ],
+    [
+     105.0,
+     13.84
+    ]
+   ]
+  },
+  {
+   "id": "ln_area_der_cerca",
+   "name": "Área grande derecha: lateral cercano",
+   "axis": "y",
+   "value": 54.16,
+   "seg": [
+    [
+     88.5,
+     54.16
+    ],
+    [
+     105.0,
+     54.16
+    ]
+   ]
+  },
+  {
+   "id": "ln_peq_izq",
+   "name": "Área pequeña izquierda: línea frontal",
+   "axis": "x",
+   "value": 5.5,
+   "seg": [
+    [
+     5.5,
+     24.84
+    ],
+    [
+     5.5,
+     43.16
+    ]
+   ]
+  },
+  {
+   "id": "ln_peq_der",
+   "name": "Área pequeña derecha: línea frontal",
+   "axis": "x",
+   "value": 99.5,
+   "seg": [
+    [
+     99.5,
+     24.84
+    ],
+    [
+     99.5,
+     43.16
+    ]
+   ]
+  }
+ ]
+}

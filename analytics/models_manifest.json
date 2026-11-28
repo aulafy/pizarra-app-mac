@@ -1,0 +1,64 @@
+{
+ "base_url": "https://github.com/aulafy/pizarra-app-mac/releases/download/modelos-v1/",
+ "groups": {
+  "analisis": {
+   "title": "Modelos de análisis",
+   "items": [
+    {
+     "installs": "player_1024.mlpackage",
+     "format": "zip",
+     "files": [
+      {
+       "name": "player_1024.mlpackage.zip",
+       "size": 126181015,
+       "sha256": "2f23e473f2b7ed5f4d9cfab90c76e39557eeb469103d59ba1f1b0d7e17b9e4ed"
+      }
+     ]
+    },
+    {
+     "installs": "pitch_640.mlpackage",
+     "format": "zip",
+     "files": [
+      {
+       "name": "pitch_640.mlpackage.zip",
+       "size": 129615174,
+       "sha256": "09ab28300e2a4a7523ae2679827742aa630b136a07feb04ded3a6c470864c416"
+      }
+     ]
+    },
+    {
+     "installs": "siglip-base-patch16-224",
+     "format": "zip",
+     "files": [
+      {
+       "name": "siglip-base-patch16-224.zip",
+       "size": 757847162,
+       "sha256": "1c63a860885c89594c41984c85725d6c52082ee7c11a0b6cd5fdd80844881855"
+      }
+     ]
+    }
+   ]
+  },
+  "dorsales": {
+   "title": "Lector de dorsales",
+   "items": [
+    {
+     "installs": "Qwen3-VL-4B-Instruct-4bit",
+     "format": "tar",
+     "files": [
+      {
+       "name": "qwen3-vl-4b-4bit.tar.partaa",
+       "size": 1992294400,
+       "sha256": "d29fd18a3b09584f8bbbc7f5713af9467ea64d420a6fb9056644c39646ab1d80"
+      },
+      {
+       "name": "qwen3-vl-4b-4bit.tar.partab",
+       "size": 1117450240,
+       "sha256": "9bdab962764bc17d2f505a154f9ec43238f6a5b4419f96b165f4ae23fa976175"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

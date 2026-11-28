@@ -1,0 +1,103 @@
+"""Recupera el balón en los huecos: lo busca DONDE DEBERÍA ESTAR, con más resolución.
+
+El detector mira el fotograma entero a 1024 px y un balón lejano mide 5-8 px: se pierde. Entre dos detecciones
+separadas ≤ MAX_GAP_S se predice su posición (interpolación lineal en la imagen), se recorta una ventana alrededor,
+se amplía ×ZOOM y se pasa el detector con umbral bajo. Solo vale un candidato cercano a la trayectoria prevista
+(radio que crece con la distancia a la detección conocida más próxima). Nunca se inventa: si no hay candidato,
+el hueco sigue siendo hueco. Las filas nuevas se añaden a ball_raw.csv con `src=roi` (copia: ball_raw_prefill.csv).
+Uso: .venv/bin/python tools/ball_fill.py <clip> [--no-recompute]
+"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from analytics import pipeline as PL  # noqa: E402
+
+MAX_GAP_S, WIN, ZOOM, CONF = 2.0, 320, 2.0, 0.08
+
+ap = argparse.ArgumentParser(); ap.add_argument("clip"); ap.add_argument("--no-recompute", action="store_true")
+ap.add_argument("--stride", type=int, default=1)
+a = ap.parse_args()
+out = ROOT / "output" / a.clip
+meta = json.loads((out / "meta.json").read_text())
+fps, IW, IH = meta["fps"], meta["width"], meta["height"]
+pre = out / "ball_raw_prefill.csv"
+if not pre.exists():
+    shutil.copy(out / "ball_raw.csv", pre)
+raw = pd.read_csv(pre).sort_values("frame")
+raw = raw.drop_duplicates("frame", keep="first")
+homs = pd.read_csv(out / "homographies.csv").set_index("frame")
+hcols = [f"h{i}" for i in range(9)]
+hframes = homs.index.to_numpy()
+
+# huecos y posiciones previstas
+need = {}
+fr, xs, ys = raw["frame"].to_numpy(), raw["x_px"].to_numpy(), raw["y_px"].to_numpy()
+for i in range(len(fr) - 1):
+    f0, f1 = int(fr[i]), int(fr[i + 1])
+    if 1 < f1 - f0 <= MAX_GAP_S * fps:
+        for f in range(f0 + 1, f1, a.stride):
+            w = (f - f0) / (f1 - f0)
+            need[f] = (xs[i] + w * (xs[i + 1] - xs[i]), ys[i] + w * (ys[i + 1] - ys[i]), min(f - f0, f1 - f))
+print(f"detecciones {len(fr)} · fotogramas a buscar {len(need)}", flush=True)
+
+det, _, det_kw, _, backend = PL.load_models(PL.Settings())
+cap = cv2.VideoCapture(str(ROOT / "uploads" / f"{a.clip}.mp4"))
+rows, cur, t0 = [], -1, time.time()
+_last_pct = -1
+for i_need, f in enumerate(sorted(need)):
+    pct = int(100 * i_need / max(1, len(need)))
+    if pct != _last_pct and pct % 2 == 0:              # progreso para el servidor (serve.py lo lee)
+        print(f"balón con zoom: {pct}%", flush=True); _last_pct = pct
+    while cur < f:
+        if not cap.grab():
+            break
+        cur += 1
+    ok, img = cap.retrieve()
+    if not ok:
+        continue
+    px, py, dk = need[f]
+    x0 = int(np.clip(px - WIN / 2, 0, IW - WIN)); y0 = int(np.clip(py - WIN / 2, 0, IH - WIN))
+    crop = cv2.resize(img[y0:y0 + WIN, x0:x0 + WIN], None, fx=ZOOM, fy=ZOOM, interpolation=cv2.INTER_CUBIC)
+    r = det(crop, conf=CONF, verbose=False, **det_kw)[0]
+    if r.boxes is None or not len(r.boxes):
+        continue
+    b = r.boxes.xyxy.cpu().numpy() / ZOOM; c = r.boxes.cls.cpu().numpy().astype(int); s = r.boxes.conf.cpu().numpy()
+    keep = c == PL.BALL if hasattr(PL, "BALL") else c == 0
+    if not keep.any():
+        continue
+    b, s = b[keep], s[keep]
+    cx = (b[:, 0] + b[:, 2]) / 2 + x0; cy = (b[:, 1] + b[:, 3]) / 2 + y0
+    d = np.hypot(cx - px, cy - py)
+    radius = 25 + 6 * dk                                  # cuanto más lejos de lo conocido, más margen
+    ok_ = d <= radius
+    if not ok_.any():
+        continue
+    k = int(np.argmax(np.where(ok_, s - d / (4 * radius), -1)))
+    j = np.searchsorted(hframes, f); j = min(max(j, 0), len(hframes) - 1)
+    H = homs.loc[hframes[j], hcols].to_numpy(float).reshape(3, 3)
+    q = H @ np.array([cx[k], cy[k], 1.0]); X, Y = q[0] / q[2], q[1] / q[2]
+    rows.append(dict(frame=f, x_px=float(cx[k]), y_px=float(cy[k]), x=float(X), y=float(Y), conf=float(s[k]), src="roi"))
+    if len(rows) % 500 == 0:
+        print(f"  recuperados {len(rows)} · {time.time() - t0:.0f} s", flush=True)
+
+new = pd.concat([raw.assign(src="det"), pd.DataFrame(rows)], ignore_index=True).sort_values("frame")
+new.to_csv(out / "ball_raw.csv", index=False)
+print(f"balón: {len(fr)} → {len(new)} fotogramas ({100 * len(new) / meta['frames']:.0f} % del vídeo) · "
+      f"recuperados {len(rows)} de {len(need)} buscados · {time.time() - t0:.0f} s", flush=True)
+if not a.no_recompute:
+    video = ROOT / "uploads" / f"{a.clip}.mp4"
+    subprocess.run([sys.executable, "analyze.py", str(video), "--reuse", "--no-auto-anchor"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    m2 = json.loads((out / "meta.json").read_text())
+    print("tras recalcular:", {k: m2.get(k) for k in ("ball_measured_pct", "ball_located_pct")})
+    subprocess.run([sys.executable, "export_web.py", a.clip, "--video", str(video)], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)

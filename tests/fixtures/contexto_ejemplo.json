@@ -1,0 +1,15 @@
+{
+  "competition": "Example League",
+  "round": "Matchday 12",
+  "stakes": "Top spot in the group is at stake",
+  "venue": "Example Stadium",
+  "teams": {
+    "A": {"position": 2, "points": 24, "played": 11, "form": "WWWDL", "season": {"goals_for": 21, "goals_against": 9},
+          "note": "Unbeaten at home this season"},
+    "B": {"position": 5, "points": 19, "played": 11, "form": "LDWWL"}
+  },
+  "head_to_head": {"A_wins": 4, "draws": 2, "B_wins": 1, "last": "The home side won two-one here last season"},
+  "notes": [{"text": "Both sides made three changes from their last game", "say": true},
+            {"text": "Internal note, not to be read", "say": false}],
+  "source": "ejemplo (datos ficticios para pruebas)"
+}

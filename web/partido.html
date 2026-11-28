@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pizarra · Análisis</title>
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/brand.css">
+  <link rel="stylesheet" href="assets/partido.css">
+  <script src="assets/edition.js"></script>
+  <script src="assets/i18n-en.js"></script>
+  <script src="assets/i18n-en-extra.js"></script>
+  <script src="assets/i18n.js"></script>
+</head>
+<body>
+  <header class="topbar"></header>
+
+  <section class="match-header">
+    <div class="mh-teams">
+      <div class="mh-team" id="mhA"></div>
+      <div class="mh-score" id="mhPoss"></div>
+      <div class="mh-team right" id="mhB"></div>
+    </div>
+    <div class="mh-meta muted small" id="mhMeta"></div>
+  </section>
+
+  <main class="layout">
+    <section class="col-left">
+      <div class="calib-warn" id="calibWarn" hidden></div>
+      <div class="card video-card">
+        <div class="video-wrap" id="videoWrap">
+          <video id="video" playsinline preload="auto" muted></video>
+          <canvas id="overlay"></canvas>
+          <div class="caption" id="caption" hidden aria-live="off"></div>
+          <div class="loading" id="loading">Cargando…</div>
+        </div>
+        <div class="controls">
+          <button class="icon-btn" id="playBtn" aria-label="Reproducir / pausar">
+            <svg id="playIcon" viewBox="0 0 24 24" width="16" height="16"><path d="M7 5v14l12-7z" fill="currentColor"/></svg>
+          </button>
+          <span class="mono time" id="timeLabel">00:00 / 00:00</span>
+          <select id="rateSelect" class="mini-select" aria-label="Velocidad">
+            <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option><option value="2">2×</option>
+          </select>
+          <button class="chip" id="voiceBtn" aria-pressed="false" aria-label="Narración EN (experimental)" hidden title="Experimental: narración automática en inglés, generada en local a partir del análisis">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8v4h3l4 3V5L7 8H4ZM14 7.5a3.5 3.5 0 0 1 0 5M16 5.5a6.5 6.5 0 0 1 0 9"/></svg>
+            Narración EN <span class="small muted">· experimental</span></button>
+          <div class="spacer"></div>
+          <a class="chip" id="povLink" data-full-only href="primera-persona.html" title="Recreación 3D sincronizada">Vista 3D</a>
+          <button class="chip on" aria-pressed="true" data-toggle="labels">Etiquetas</button>
+          <button class="chip on" aria-pressed="true" data-toggle="ball">Balón</button>
+          <button class="chip on" aria-pressed="true" data-toggle="shape">Forma equipo</button>
+          <button class="chip on" aria-pressed="true" data-toggle="trail">Estela</button>
+          <button class="chip" aria-pressed="false" data-toggle="lines" title="Dibuja las líneas del campo según la calibración: si no encajan con las reales, calibra el campo">Líneas del campo</button>
+        </div>
+        <div class="timeline" id="timeline">
+          <canvas id="timelineCanvas"></canvas>
+        </div>
+        <div class="legend small">
+          <span><i class="sw a"></i>Posesión <span class="tname-a"></span></span>
+          <span><i class="sw b"></i>Posesión <span class="tname-b"></span></span>
+          <span><i class="dot pass"></i>pase</span>
+          <span><i class="dot turnover"></i>pérdida</span>
+          <span><i class="sw sel"></i><span id="legendSel">jugador en pantalla</span></span>
+          <span class="spacer"></span>
+          <span class="kbd-hint" title="Espacio: play/pausa · ←/→: 1 frame · Shift+←/→: 1 s · Esc: deseleccionar">atajos</span>
+        </div>
+      </div>
+
+      <div class="card player-card" id="playerCard">
+        <div class="empty" id="playerEmpty">Haz clic en un jugador del vídeo, del minimapa o de la lista para ver sus métricas.</div>
+        <div id="playerBody" hidden>
+          <div class="player-head">
+            <span class="team-dot" id="pDot"></span>
+            <h2 id="pName">—</h2>
+            <form id="renameForm" class="rename" hidden>
+              <input class="input" id="renameInput" maxlength="40" list="rosterList" autocomplete="off" placeholder="Dorsal o nombre (ej.: 9 · Javi)">
+              <datalist id="rosterList"></datalist>
+              <button class="btn sm primary" type="submit">Guardar</button>
+              <button class="btn sm ghost" type="button" id="renameCancel">Cancelar</button>
+            </form>
+            <button class="btn sm ghost" id="pRename" title="Poner nombre al jugador"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 13 9-9 3 3-9 9-4 1 1-4ZM11 6l3 3"/></svg> Nombre</button>
+            <span class="tag" id="pTeam">—</span>
+            <span class="muted mono small" id="pId"></span>
+            <div class="spacer"></div>
+            <button class="btn sm ghost" id="pGps" title="Comparar con el GPS del jugador (archivo GPX o TCX de su reloj o chaleco)">Comparar con GPS</button>
+            <input type="file" id="gpsFile" accept=".gpx,.tcx" hidden>
+            <button class="btn sm" id="pFirstSeen"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h12M10 16V8m-3 3 3-3 3 3"/></svg> Primera aparición</button>
+            <button class="icon-btn" id="pClose" aria-label="Cerrar"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+          </div>
+          <div class="stat-row" id="pStats"></div>
+          <div class="gps-box" id="gpsBox" hidden></div>
+          <div class="player-charts">
+            <div>
+              <div class="chart-title"><b>Velocidad</b> <span class="muted" id="speedNote"></span></div>
+              <canvas id="speedChart"></canvas>
+            </div>
+            <div>
+              <div class="chart-title"><b>Mapa de calor</b> <span class="muted" id="heatNote"></span></div>
+              <canvas id="heatmap"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="col-right">
+      <div class="card pitch-card">
+        <div class="card-head">
+          <h3>CAMPO EN VIVO</h3>
+          <span class="muted small" id="onScreen">—</span>
+        </div>
+        <div class="legend small">
+          <span><i class="dot a"></i><span class="tname-a"></span></span>
+          <span><i class="dot b"></i><span class="tname-b"></span></span>
+          <span><i class="sq"></i>Portero</span>
+          <span><i class="dot ref"></i>Árbitro</span>
+          <span><i class="dot ball"></i>Balón</span>
+          <span title="Tapado o fuera de plano: posición interpolada entre la última y la siguiente vez que se le vio"><i class="dot est"></i>Estimado</span>
+        </div>
+        <div class="pitch-view"><canvas id="minimap"></canvas><div class="pitch-empty" id="pitchEmpty" hidden>Reproduce el vídeo para ver las posiciones</div></div>
+        <div class="kpis">
+          <div><div class="kpi-label">EN POSESIÓN</div><div class="kpi mono" id="kOnBall">—</div></div>
+          <div><div class="kpi-label">FORMA <span class="tshort-a">A</span></div><div class="kpi mono" id="kShapeA">—</div></div>
+          <div><div class="kpi-label">FORMA <span class="tshort-b">B</span></div><div class="kpi mono" id="kShapeB">—</div></div>
+        </div>
+      </div>
+
+      <div class="card tabs-card">
+        <nav class="tabs" role="tablist">
+          <button class="tab active" data-tab="overview">Resumen</button>
+          <button class="tab" data-tab="players">Jugadores</button>
+          <button class="tab" data-tab="phases">Fases <span class="tab-count" id="phCount"></span></button>
+          <button class="tab" data-tab="moments">Momentos <span class="tab-count" id="momCount"></span></button>
+          <button class="tab" data-tab="events">Eventos</button>
+          <button class="tab" data-tab="context">Contexto</button>
+          <button class="tab" data-tab="export">Datos y exportar</button>
+        </nav>
+        <div class="scope">
+          <span class="muted small">Estadísticas</span>
+          <div class="seg">
+            <button class="seg-btn active" data-scope="full">Partido completo</button>
+            <button class="seg-btn" data-scope="all">Hasta ahora</button>
+            <button class="seg-btn" data-scope="last">Últimos 5 min</button>
+          </div>
+          <div class="spacer"></div>
+          <span class="mono small range"><i class="live"></i><span id="rangeLabel">00:00–00:00</span></span>
+        </div>
+
+        <div class="tab-panel" id="tab-overview">
+          <div class="team-head">
+            <div class="team-badge a"><b class="tshort-a">A</b><span class="tname-a"></span></div>
+            <div class="team-badge b"><b class="tshort-b">B</b><span class="tname-b"></span></div>
+          </div>
+          <div class="section-title">POSESIÓN <span class="muted">· estimada por distancia balón-pies</span></div>
+          <div class="poss-bar"><div id="possA"></div><div id="possB"></div></div>
+          <div class="poss-legend small"><span id="possALabel"></span><span id="possBLabel"></span></div>
+          <div class="compare" id="compare"></div>
+          <p class="small muted" style="margin-top:8px">Tiros: los que llegan a la línea de fondo. Los bloqueados o despejados antes todavía no se cuentan; gol = tiro entre los postes seguido de saque de centro<span id="goalSrcNote"></span>.</p>
+        </div>
+
+        <div class="tab-panel" id="tab-players" hidden>
+          <section class="roles-box" id="rolesBox" hidden></section>
+          <div class="roster-bar">
+            <span class="small muted" id="rosterInfo">Sin plantilla: pega la lista de cada equipo para poner nombres en un clic.</span>
+            <button class="btn sm" id="rosterOpen" type="button">Plantilla</button>
+          </div>
+          <form class="roster-form" id="rosterForm" hidden>
+            <p class="small muted">Un jugador por línea: dorsal y nombre (ej.: <span class="mono">9 Javi García</span>). Puedes pegar la lista del acta o de la convocatoria tal cual.</p>
+            <div class="roster-cols">
+              <label><span class="tname-a"></span><textarea class="input roster-ta" id="rosterA" rows="10" spellcheck="false"></textarea></label>
+              <label><span class="tname-b"></span><textarea class="input roster-ta" id="rosterB" rows="10" spellcheck="false"></textarea></label>
+            </div>
+            <div class="roster-actions">
+              <button class="btn sm primary" type="submit">Guardar plantilla</button>
+              <button class="btn sm ghost" type="button" id="rosterCancel">Cancelar</button>
+            </div>
+          </form>
+          <div class="fix-box" id="fixBox" hidden>
+            <div class="fix-head"><b>Correcciones de 1 minuto</b> <span class="small muted" id="fixCount"></span>
+              <button class="btn sm ghost" type="button" id="fixClose">Cerrar</button></div>
+            <p class="small muted">Pizarra duda si los dos jugadores marcados en amarillo son el mismo. Si lo son, sus tramos se juntan en una sola fila.</p>
+            <div class="fix-pair"><figure><canvas id="fixA" width="160" height="240"></canvas><figcaption id="fixCapA"></figcaption></figure>
+              <figure><canvas id="fixB" width="160" height="240"></canvas><figcaption id="fixCapB"></figcaption></figure></div>
+            <p class="small" id="fixHint" style="margin:6px 0 0;color:#eab308"></p>
+            <div class="fix-actions"><button class="btn sm primary" type="button" id="fixYes">Sí, es el mismo</button>
+              <button class="btn sm" type="button" id="fixNo">No</button><button class="btn sm ghost" type="button" id="fixSkip">No lo sé</button></div>
+          </div>
+          <button class="btn sm" type="button" id="fixOpen" hidden>Correcciones de 1 minuto</button>
+          <table class="table" id="playersTable">
+            <thead><tr>
+              <th data-sort="label">Jugador</th><th data-sort="distance">Dist. (m)</th>
+              <th data-sort="mpm">m/min</th><th data-sort="hi">Alta int.</th>
+              <th data-sort="top">Punta</th><th data-sort="passes">Pases</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="tab-panel" id="tab-events" hidden>
+          <div class="seg filters">
+            <button class="seg-btn active" data-filter="all">Todos <span id="cAll"></span></button>
+            <button class="seg-btn" data-filter="pass">Pases <span id="cPass"></span></button>
+            <button class="seg-btn" data-filter="turnover">Pérdidas <span id="cTurn"></span></button>
+          </div>
+          <div class="events" id="eventsList"></div>
+          <p class="muted small note">En el intervalo seleccionado, los más recientes primero. Haz clic en un evento para saltar a él. Los pases y las pérdidas se estiman según qué jugador está más cerca del balón (a menos de 1,5 m), así que conviene comprobar los momentos clave en el vídeo.</p>
+        </div>
+
+        <div class="tab-panel" id="tab-phases" hidden>
+          <form class="ask" id="askForm" autocomplete="off">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.5 13.5 3 3"/></svg>
+            <input class="input" id="askInput" placeholder="Pregúntale al partido: «ataques recibidos en transición», «tiempo en ataque estático»…" aria-label="Pregunta sobre el partido">
+            <button class="btn primary" type="submit" id="askBtn">Preguntar</button>
+          </form>
+          <div class="ask-examples" id="askExamples"></div>
+          <div class="ask-answer" id="askAnswer" hidden></div>
+          <div class="ph-summary" id="phSummary"></div>
+          <div class="ph-filters" id="phFilters"></div>
+          <div class="moments" id="phList"></div>
+          <p class="muted small note">Fases calculadas con reglas sobre las posiciones medidas, sin inteligencia artificial generativa. La IA local solo traduce tu pregunta a un filtro: la respuesta sale de los datos. Revisa siempre lo que ha entendido y ajusta los filtros si hace falta.</p>
+        </div>
+
+        <div class="tab-panel" id="tab-moments" hidden>
+          <div class="mom-filters">
+            <div class="seg" id="momTeam"></div>
+            <div class="seg">
+              <button class="seg-btn active" data-kind="all">Todo</button>
+              <button class="seg-btn" data-kind="fallo">Fallos</button>
+              <button class="seg-btn" data-kind="acierto">Aciertos</button>
+            </div>
+          </div>
+          <div class="mom-types" id="momTypes"></div>
+          <div class="moments" id="momList"></div>
+          <p class="muted small note">Detectados automáticamente a partir de las posiciones medidas, sin inteligencia artificial generativa. Marca cada uno como <b>correcto</b> o <b>no es un fallo</b>: así se afinan los criterios. Solo se evalúan los momentos en que se ve a casi todo el equipo.</p>
+        </div>
+
+        <div class="tab-panel" id="tab-context" hidden>
+          <p class="small muted">Lo que no se ve en el vídeo: competición, clasificación, racha, historial y notas. Es opcional: la narración usa lo que haya y no inventa nada. Las frases marcadas <b>(en inglés)</b> se dicen tal cual. Para oír los cambios hay que regenerar la narración.</p>
+          <form id="profForm" class="ctx-form prof-form">
+            <fieldset><legend>Campo y formato</legend>
+              <label>Formato<select class="input" name="format">
+                <option value="f11">Fútbol 11</option><option value="f8">Fútbol 8</option>
+                <option value="f7">Fútbol 7</option><option value="sala">Fútbol sala</option></select></label>
+              <label>Categoría<select class="input" name="age_group">
+                <option value="adult">Adultos</option><option value="u18">Juvenil</option><option value="u16">Cadete</option>
+                <option value="u14">Infantil</option><option value="u12">Alevín</option></select></label>
+              <label>Largo (m)<input class="input" name="length" type="number" min="20" max="130" step="0.5"></label>
+              <label>Ancho (m)<input class="input" name="width" type="number" min="12" max="100" step="0.5"></label>
+              <label>Color de las líneas<select class="input" name="line_color">
+                <option value="white">Blancas</option><option value="blue">Azules</option>
+                <option value="yellow">Amarillas</option><option value="red">Rojas</option></select></label>
+              <label>Radio del círculo central (m)<input class="input" name="centre_radius" type="number" min="1" max="10" step="0.05"></label>
+              <label>Dónde se juega<select class="input" name="layout">
+                <option value="own">Campo propio</option>
+                <option value="across">Cruzado sobre un campo de fútbol 11</option></select></label>
+              <p class="small muted wide">Si en el campo hay líneas de varios colores (fútbol 7 sobre un campo de fútbol 11), elige el de las líneas del partido que se juega.</p>
+              <p class="small muted wide" id="profInfo"></p>
+              <div class="roster-actions wide">
+                <button class="btn sm" type="submit">Guardar campo</button>
+                <button class="btn sm primary" type="button" id="profReanalyze" hidden>Volver a analizar con este campo</button>
+              </div>
+            </fieldset>
+          </form>
+          <form id="ctxForm" class="ctx-form">
+            <div class="ctx-grid">
+              <label>Competición<input class="input" name="competition" maxlength="60" placeholder="Premier League"></label>
+              <label>Jornada / ronda<input class="input" name="round" maxlength="40" placeholder="Matchday 12"></label>
+              <label>Estadio<input class="input" name="venue" maxlength="60" placeholder="Wembley"></label>
+              <label class="wide">Qué se juegan (en inglés)<input class="input" name="stakes" maxlength="140" placeholder="Top spot in the group is at stake"></label>
+            </div>
+            <div class="ctx-teams">
+              <fieldset data-team="A"><legend class="tname-a"></legend>
+                <label>Posición<input class="input" name="position" type="number" min="1" max="100"></label>
+                <label>Puntos<input class="input" name="points" type="number" min="0" max="500"></label>
+                <label>Jugados<input class="input" name="played" type="number" min="0" max="100"></label>
+                <label>Racha<input class="input" name="form" maxlength="10" placeholder="WWDLW" title="W victoria, D empate, L derrota; el partido más reciente primero"></label>
+                <label>Goles a favor<input class="input" name="goals_for" type="number" min="0" max="500"></label>
+                <label>Goles en contra<input class="input" name="goals_against" type="number" min="0" max="500"></label>
+                <label class="wide">Nota (en inglés)<input class="input" name="note" maxlength="140" placeholder="Unbeaten at home this season"></label>
+              </fieldset>
+              <fieldset data-team="B"><legend class="tname-b"></legend>
+                <label>Posición<input class="input" name="position" type="number" min="1" max="100"></label>
+                <label>Puntos<input class="input" name="points" type="number" min="0" max="500"></label>
+                <label>Jugados<input class="input" name="played" type="number" min="0" max="100"></label>
+                <label>Racha<input class="input" name="form" maxlength="10" placeholder="LDWWW" title="W victoria, D empate, L derrota; el partido más reciente primero"></label>
+                <label>Goles a favor<input class="input" name="goals_for" type="number" min="0" max="500"></label>
+                <label>Goles en contra<input class="input" name="goals_against" type="number" min="0" max="500"></label>
+                <label class="wide">Nota (en inglés)<input class="input" name="note" maxlength="140"></label>
+              </fieldset>
+            </div>
+            <fieldset class="ctx-h2h"><legend>Historial entre ellos</legend>
+              <label>Victorias <span class="tname-a"></span><input class="input" name="A_wins" type="number" min="0" max="1000"></label>
+              <label>Empates<input class="input" name="draws" type="number" min="0" max="1000"></label>
+              <label>Victorias <span class="tname-b"></span><input class="input" name="B_wins" type="number" min="0" max="1000"></label>
+              <label class="wide">Último partido (en inglés)<input class="input" name="last" maxlength="140" placeholder="England won 2-1 at Wembley in 2023"></label>
+            </fieldset>
+            <label class="ctx-notes">Notas para la narración (en inglés, una por línea; se dicen en los ratos tranquilos)
+              <textarea class="input" name="notes" rows="3" maxlength="800"></textarea></label>
+            <div class="roster-actions">
+              <button class="btn sm primary" type="submit">Guardar contexto</button>
+              <label class="btn sm ghost" title="Fichero JSON con el formato de docs/CONTEXTO_PARTIDO.md">Importar JSON<input type="file" id="ctxFile" accept=".json,application/json" hidden></label>
+              <span class="small muted" id="ctxInfo"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="tab-panel" id="tab-export" hidden>
+          <div class="export-grid">
+            <button class="btn" data-export="players">Jugadores (CSV)</button>
+            <button class="btn" data-export="roles">Puestos (CSV)</button>
+            <button class="btn" data-export="events">Eventos (CSV)</button>
+            <button class="btn" data-export="tracks">Trayectorias (CSV)</button>
+            <button class="btn" data-export="json">Todo (JSON)</button>
+          </div>
+          <dl class="meta" id="metaList"></dl>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="assets/common.js"></script>
+  <script src="assets/partido.js"></script>
+  <script src="assets/tour.js"></script>
+</body>
+</html>

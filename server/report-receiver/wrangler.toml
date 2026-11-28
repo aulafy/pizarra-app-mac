@@ -1,0 +1,8 @@
+name = "pizarra-informes"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# crea el espacio KV con: npx wrangler kv namespace create REPORTS   y pega aquí el id que te dé
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "PEGA_AQUI_EL_ID"

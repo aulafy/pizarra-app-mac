@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pizarra · Partidos</title>
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/brand.css">
+  <link rel="stylesheet" href="assets/library.css">
+  <script src="assets/edition.js"></script>
+  <script src="assets/i18n-en.js"></script>
+  <script src="assets/i18n-en-extra.js"></script>
+  <script src="assets/i18n.js"></script>
+</head>
+<body>
+  <header class="topbar"></header>
+
+  <main class="page">
+    <section class="hero">
+      <div>
+        <h1>Partidos</h1>
+        <p class="muted" id="heroSub">Sube el vídeo de un partido y Pizarra calcula distancias, sprints, posesión, pases y la forma de cada equipo.</p>
+      </div>
+      <button class="btn primary" id="uploadBtn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>
+        Subir partido
+      </button>
+    </section>
+
+    <section class="toolbar">
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input class="input" id="search" placeholder="Buscar equipo, competición o campo…" autocomplete="off">
+      </div>
+      <div class="seg" id="statusSeg">
+        <button class="seg-btn active" data-status="all">Todos</button>
+        <button class="seg-btn" data-status="ready">Listos</button>
+        <button class="seg-btn" data-status="processing">En proceso</button>
+      </div>
+    </section>
+
+    <div id="groups"></div>
+
+    <section class="empty-state" id="empty" hidden>
+      <img src="assets/logo.svg" alt="" width="56" height="56">
+      <h2>Aún no hay partidos</h2>
+      <p class="muted">Graba el partido con el móvil en un trípode, desde la grada y con el campo entero a la vista, y súbelo aquí.</p>
+      <button class="btn primary" onclick="openUpload()">Subir el primer partido</button>
+    </section>
+  </main>
+
+  <!-- Modal de subida -->
+  <div class="modal-bg" id="uploadModal" hidden>
+    <form class="modal" id="uploadForm" autocomplete="off">
+      <div class="modal-head">
+        <h2>Subir partido</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.webm" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
+          <div><b id="dropTitle">Arrastra el vídeo aquí o haz clic para elegirlo</b>
+          <div class="muted small" id="dropSub">MP4, MOV, MKV… Se convierte automáticamente.</div></div>
+        </label>
+        <details class="rec-guide">
+          <summary>Cómo grabar para que el análisis salga bien</summary>
+          <ul class="small">
+            <li><b>Cámara alta y quieta:</b> trípode o mástil de 5–6 m en la banda, a la altura del centro del campo. Con la cámara baja o a mano se pierde más de la mitad del partido (medido en nuestros vídeos de prueba).</li>
+            <li><b>Que se vean las líneas:</b> la línea de medio campo, el círculo y al menos una banda. En césped seco o con líneas gastadas, el campo se reconoce peor.</li>
+            <li><b>Plano abierto, poco zoom:</b> mejor ver a 15 jugadores pequeños que a 3 grandes. Si la cámara gira (Veo, Reeplayer…), perfecto.</li>
+            <li><b>Móvil en horizontal</b>, sin cortes, 1080p a 25–30 fps (no hace falta audio). De día; de noche, con buena luz.</li>
+            <li><b>Dorsales:</b> si las camisetas llevan número grande en la espalda, se pueden leer y poner el nombre de cada jugador.</li>
+          </ul>
+        </details>
+
+        <div class="teams-form">
+          <div class="teams-head small muted"><span>Equipos</span><span>¿Cuál es el tuyo?</span></div>
+          <div class="team-row">
+            <input type="color" class="color-input" id="fColorA" value="#3b82f6" title="Color del equipo">
+            <div class="field grow"><input class="input" id="fTeamA" placeholder="Equipo con equipación más clara" required></div>
+            <label class="radio"><input type="radio" name="our" value="A" checked><span>Mi equipo</span></label>
+          </div>
+          <div class="team-row">
+            <input type="color" class="color-input" id="fColorB" value="#ef4444" title="Color del equipo">
+            <div class="field grow"><input class="input" id="fTeamB" placeholder="Equipo con equipación más oscura" required></div>
+            <label class="radio"><input type="radio" name="our" value="B"><span>Mi equipo</span></label>
+          </div>
+          <p class="muted small hint">Pizarra separa los equipos por el color de la camiseta: indica cuál viste más claro.</p>
+        </div>
+
+
+        <div class="grid-2">
+          <div class="field"><label for="fFormat">Formato</label>
+            <select class="input" id="fFormat">
+              <option value="f11">Fútbol 11</option><option value="f8">Fútbol 8</option>
+              <option value="f7">Fútbol 7</option><option value="sala">Fútbol sala</option>
+            </select></div>
+        </div>
+        <details class="more-details">
+          <summary>Más detalles (opcional): competición, fecha, campo, categoría, medidas</summary>
+        <div class="grid-2">
+          <div class="field"><label for="fCompetition">Competición</label><input class="input" id="fCompetition" placeholder="Ej.: Segunda Regional, grupo 2"></div>
+          <div class="field"><label for="fMatchday">Jornada</label><input class="input" id="fMatchday" type="number" min="1" max="60" placeholder="Ej.: 12"></div>
+          <div class="field"><label for="fDate">Fecha</label><input class="input" id="fDate" type="date"></div>
+          <div class="field"><label for="fVenue">Campo</label><input class="input" id="fVenue" placeholder="Ej.: Municipal de …"></div>
+        </div>
+        <div class="grid-2 profile-form">
+          <div class="field"><label for="fAge">Categoría</label>
+            <select class="input" id="fAge">
+              <option value="adult">Adultos</option><option value="u18">Juvenil</option><option value="u16">Cadete</option>
+              <option value="u14">Infantil</option><option value="u12">Alevín</option>
+            </select></div>
+          <div class="field"><label for="fLength">Largo del campo (m)</label><input class="input" id="fLength" type="number" min="20" max="130" step="0.5" placeholder="105"></div>
+          <div class="field"><label for="fWidth">Ancho del campo (m)</label><input class="input" id="fWidth" type="number" min="12" max="100" step="0.5" placeholder="68"></div>
+        </div>
+        <p class="muted small hint" style="margin-top:-4px">Mejor con las medidas reales del campo: los metros, las velocidades y las áreas dependen de ellas. Si no las sabes, se usan las típicas del formato.</p>
+        <div class="field"><label for="fCredit">Autor del vídeo (opcional)</label><input class="input" id="fCredit" placeholder="Ej.: Vídeo: Club X · o licencia CC BY de su autor"></div>
+
+        </details>
+
+        <div class="upload-progress" id="upProgress" hidden>
+          <div class="bar"><i id="upBar"></i></div>
+          <span class="small muted" id="upText">Subiendo…</span>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" data-close>Cancelar</button>
+        <button type="submit" class="btn primary" id="upSubmit" disabled>Subir y analizar</button>
+      </div>
+    </form>
+  </div>
+
+  <footer class="library-footer" id="libFooter"><a href="revisar.html">Dataset de calibración</a></footer>
+  <script>if (window.PIZARRA_EDITION === "public") document.getElementById("libFooter").innerHTML = '<a href="https://aulafy.net" target="_blank" rel="noopener">aulafy.net</a> · <span>Software «tal cual», sin garantía · ver LEGAL.md</span>';</script>
+  <script src="assets/common.js"></script>
+  <script src="assets/library.js"></script>
+  <script src="assets/tour.js"></script>
+</body>
+</html>
