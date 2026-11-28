@@ -32,7 +32,7 @@
 > Pizarra se entrega «tal cual», sin garantía ([LEGAL.md](LEGAL.md)). Dudas y feedback: **learntouseai@gmail.com**
 > (asunto «Pizarra feedback»).
 
-> **Pizarra se mejora continuamente.** Versión actual: **0.9.2** · qué cambia en cada versión: [CHANGELOG.md](CHANGELOG.md)
+> **Pizarra se mejora continuamente.** Versión actual: **0.9.3** · qué cambia en cada versión: [CHANGELOG.md](CHANGELOG.md)
 > · descargas en [Releases](../../releases/latest). Feedback:
 > **learntouseai@gmail.com** (asunto «Pizarra feedback»).
 
@@ -146,7 +146,7 @@ Con código, traducciones o avisando de fallos: [CONTRIBUTING.md](CONTRIBUTING.m
 > Pizarra is provided "as is", without warranty ([LEGAL.md](LEGAL.md)). Questions and feedback:
 > **learntouseai@gmail.com** (subject "Pizarra feedback").
 
-> **Pizarra is improved continuously.** Current version: **0.9.2** · what changes in each version:
+> **Pizarra is improved continuously.** Current version: **0.9.3** · what changes in each version:
 > [CHANGELOG.md](CHANGELOG.md) · downloads in [Releases](../../releases/latest). Feedback:
 > **learntouseai@gmail.com** (subject "Pizarra feedback").
 

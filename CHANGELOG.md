@@ -19,6 +19,10 @@ here.*
 
 ## Español
 
+### 0.9.3 · 28-11-2026 · dorsales automáticos
+- **Los dorsales se leen solos al terminar el análisis**, si tienes el lector instalado (botón «Leer dorsales» la
+  primera vez). Mientras lee, el partido ya se puede abrir. Para desactivarlo: variable `PIZARRA_AUTO_NUMBERS=0`.
+
 ### 0.9.2 · 28-11-2026 · traducción
 - En inglés, la tabla de jugadores ya no muestra palabras en español («tramos», «min medidos»).
 
@@ -64,6 +68,10 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 ---
 
 ## English
+
+### 0.9.3 · 28 Nov 2026 · automatic shirt numbers
+- **Shirt numbers are read automatically when the analysis finishes**, if the reader is installed ("Read shirt
+  numbers" button the first time). The match can be opened while it reads. To turn it off: `PIZARRA_AUTO_NUMBERS=0`.
 
 ### 0.9.2 · 28 Nov 2026 · translation
 - In English, the players table no longer shows Spanish words ("tramos", "min medidos").

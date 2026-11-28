@@ -245,6 +245,9 @@ def ensure_models(mid: str) -> None:
         raise RuntimeError(models_dl.JOB.get("error") or "Faltan los modelos de análisis: pulsa «Descargar modelos»")
 
 
+AUTO_NUMBERS = os.environ.get("PIZARRA_AUTO_NUMBERS", "1") != "0"   # leer dorsales al terminar cada análisis
+
+
 def run_numbers(mid: str) -> str:
     """Lee los dorsales con el modelo de visión local (tools/read_numbers.py), con tope de tiempo, y rehace la
     exportación para que los nombres salgan encima de los jugadores. Devuelve el resumen de la lectura."""
@@ -449,6 +452,12 @@ def worker() -> None:
             if r.returncode != 0:
                 raise RuntimeError("No se pudieron exportar los datos para la web")
             update(mid, status="ready", stage=None, progress=1.0, processed=datetime.now().isoformat(timespec="seconds"))
+            # dorsales automáticos al terminar, si el lector está instalado (Qwen3-VL-4B: cabe en el tiempo de análisis)
+            if AUTO_NUMBERS and NUMBERS_PY.exists() and next((i["ok"] for i in models_status()["items"]
+                                                               if i["id"] == "dorsales"), False):
+                update(mid, status="processing", stage="numbers", step="Leyendo dorsales", progress=0.0,
+                       numbers_error=None, numbers_auto=True)
+                jobs.put(("numbers", mid))
         except CalibrationNeededError as e:
             update(mid, status="error", error=str(e), needs_calibration=True, stage=None)
         except Exception as e:  # noqa: BLE001

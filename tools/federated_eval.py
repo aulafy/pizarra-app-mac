@@ -94,7 +94,10 @@ def run() -> dict:
                 exams.append((m["id"], int(a["frame"]), marks, from_profile(m.get("profile")), video, Hs))
     res = {}
     models = models_to_test()
-    for name, model, kw in models:
+    variants = [(n, m_, kw_, False) for n, m_, kw_ in models]
+    if models:                                              # el actual con la corrección del círculo (experimental)
+        variants.append((models[0][0] + " + corrección del círculo", models[0][1], models[0][2], True))
+    for name, model, kw, fix in variants:
         errs, frames, fails = [], 0, 0
         for mid, f, marks, pitch, video, _ in exams:
             cap = cv2.VideoCapture(str(ROOT / video) if not Path(video).is_absolute() else video)
@@ -106,7 +109,11 @@ def run() -> dict:
             H = None
             if len(kp.xy):
                 conf = kp.confidence[0] if kp.confidence is not None else np.ones(len(kp.xy[0]))
-                H = hom._estimate(kp.xy[0], conf, (img.shape[1], img.shape[0]))
+                pts = kp.xy[0]
+                if fix:
+                    from analytics.circlefix import drop_border, refine
+                    conf = drop_border(pts, conf, (img.shape[1], img.shape[0])); pts = refine(img, pts, conf)
+                H = hom._estimate(pts, conf, (img.shape[1], img.shape[0]))
             frames += 1
             if H is None:
                 fails += 1; continue
