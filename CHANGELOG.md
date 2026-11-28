@@ -19,6 +19,13 @@ here.*
 
 ## Español
 
+### 0.9.4 · 28-11-2026 · exportaciones estándar
+- **Tracking en formato Metrica** (pestaña «Datos y exportar»): posiciones de jugadores y balón a 25 fps, que se abren
+  con kloppy, codeball, socceraction y otras librerías de análisis.
+- **Cortes de vídeo en XML de Sportscode**: momentos tácticos, fases, tiros y goles como cortes etiquetados, que se
+  importan en Sportscode/Hudl, Nacsport o LongoMatch junto al vídeo.
+- **Arreglo:** en la app de Mac, las exportaciones CSV y JSON no se guardaban; ahora van a Descargas.
+
 ### 0.9.3 · 28-11-2026 · dorsales automáticos
 - **Los dorsales se leen solos al terminar el análisis**, si tienes el lector instalado (botón «Leer dorsales» la
   primera vez). Mientras lee, el partido ya se puede abrir. Para desactivarlo: variable `PIZARRA_AUTO_NUMBERS=0`.
@@ -68,6 +75,13 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 ---
 
 ## English
+
+### 0.9.4 · 28 Nov 2026 · standard exports
+- **Tracking in Metrica format** ("Data and export" tab): player and ball positions at 25 fps, which open with kloppy,
+  codeball, socceraction and other analysis libraries.
+- **Video clips as Sportscode XML**: tactical moments, phases, shots and goals as tagged clips, importable into
+  Sportscode/Hudl, Nacsport or LongoMatch alongside the video.
+- **Fix:** in the Mac app, CSV and JSON exports weren't saved; they now go to Downloads.
 
 ### 0.9.3 · 28 Nov 2026 · automatic shirt numbers
 - **Shirt numbers are read automatically when the analysis finishes**, if the reader is installed ("Read shirt

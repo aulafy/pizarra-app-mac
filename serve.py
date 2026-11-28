@@ -524,6 +524,30 @@ class Handler(SimpleHTTPRequestHandler):
         u, parts = self._route()
         if PUBLIC_EDITION and parts[:2] in (["api", "forecast"], ["api", "news"]):
             return self._err(404, "No disponible en esta edición")
+        if len(parts) == 5 and parts[:2] == ["api", "matches"] and parts[3] == "export" and parts[4] in ("metrica", "sportscode"):
+            # exportaciones estándar (tools/exportar.py): tracking Metrica para kloppy; cortes XML de Sportscode
+            mid = parts[2]
+            if not (ROOT / "output" / mid / "tracks.csv").exists():
+                return self._err(404, "Partido no encontrado")
+            from tools import exportar
+            if parts[4] == "metrica":
+                body, ctype, name = exportar.metrica(mid), "application/zip", f"pizarra_{mid}_tracking_metrica.zip"
+            else:
+                body, ctype, name = exportar.sportscode(mid), "application/xml", f"pizarra_{mid}_cortes_sportscode.xml"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parts == ["api", "escaneo"]:
+            # etiquetado de recepciones (experimental, web/etiquetar.html): partidos con clips exportados
+            base = DATA / "escaneo"
+            return self._json(sorted(p.name for p in base.iterdir() if (p / "recepciones.json").exists()) if base.exists() else [])
+        if len(parts) == 4 and parts[:2] == ["api", "escaneo"] and parts[3] == "labels":
+            f = DATA / "escaneo" / Path(parts[2]).name / "labels.json"
+            return self._json(json.loads(f.read_text()) if f.exists() else {})
         if parts == ["api", "version"]:
             rd = lambda f: (ROOT / f).read_text().strip() if (ROOT / f).exists() else None  # noqa: E731
             return self._json(dict(version=rd("VERSION"), build=rd(".version")))
@@ -705,6 +729,16 @@ class Handler(SimpleHTTPRequestHandler):
             rep = _bench(mid)
             rep["report_id"] = secrets.token_hex(6)
             return self._json(send_report(rep))
+        if len(parts) == 4 and parts[:2] == ["api", "escaneo"] and parts[3] == "labels":
+            d_ = DATA / "escaneo" / Path(parts[2]).name
+            if not (d_ / "recepciones.json").exists():
+                return self._err(404, "No hay recepciones exportadas para ese partido")
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+            lab = json.loads(body or b"{}")
+            if not isinstance(lab, dict):
+                return self._err(400, "Etiquetas no válidas")
+            (d_ / "labels.json").write_text(json.dumps(lab, ensure_ascii=False))
+            return self._json(dict(ok=True, n=len(lab)))
         if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "fixhint":
             # pista para las correcciones de 1 minuto: parecido de los dos recortes (analytics/fixhint.py)
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")

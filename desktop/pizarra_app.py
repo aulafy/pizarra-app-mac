@@ -157,6 +157,18 @@ class Api:
         subprocess.run(["open", "-R", str(dest)])
         return {"ok": True, "path": str(dest)}
 
+    def save_text(self, filename: str, text: str) -> dict:
+        """Guarda en Descargas un archivo generado en la página (exportaciones CSV/JSON): en la ventana de la app, la
+        descarga de un blob no hace nada."""
+        dest = Path.home() / "Downloads" / Path(filename).name
+        try:
+            dest.write_text(text, encoding="utf-8")
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "error": str(e)[:200]}
+        if not self.quiet:
+            subprocess.run(["open", "-R", str(dest)])
+        return {"ok": True, "path": str(dest)}
+
     def open_external(self, url: str) -> None:
         """Enlaces de fuera (créditos, ayuda) en el navegador del sistema, no dentro de la app."""
         if url.startswith("mailto:"):                              # informe anónimo: abrir Mail con el correo listo

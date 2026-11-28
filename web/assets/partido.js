@@ -904,6 +904,14 @@ function drawExportMeta() {
 }
 
 function exportData(kind) {
+  if (kind === "metrica" || kind === "sportscode") {          // archivos del servidor (tools/exportar.py)
+    const url = `/api/matches/${encodeURIComponent(state.id)}/export/${kind}`;
+    const name = kind === "metrica" ? `pizarra_${state.id}_tracking_metrica.zip` : `pizarra_${state.id}_cortes_sportscode.xml`;
+    if (window.pywebview?.api?.save_file) {
+      window.pywebview.api.save_file(url, name).then((r) => toast(r.ok ? `Guardado en Descargas: ${name}` : `No se pudo guardar: ${r.error}`, 5000));
+    } else { const a = document.createElement("a"); a.href = url; a.download = name; a.click(); }
+    return;
+  }
   const d = state.data;
   const [fa, fb] = windowFrames();
   let name, body, type = "text/csv";
@@ -935,6 +943,10 @@ function exportData(kind) {
     body = csv(rows);
   } else {
     name = `pizarra_${state.id}.json`; type = "application/json"; body = JSON.stringify({ match: state.match, ...d });
+  }
+  if (window.pywebview?.api?.save_text) {                     // en la app de Mac la descarga de un blob no hace nada
+    window.pywebview.api.save_text(name, body).then((r) => toast(r.ok ? `Guardado en Descargas: ${name}` : `No se pudo guardar: ${r.error}`, 5000));
+    return;
   }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([body], { type })); a.download = name; a.click();
