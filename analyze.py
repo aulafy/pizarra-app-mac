@@ -53,6 +53,8 @@ if __name__ == "__main__":
     p.add_argument("--pitch-every", type=int, default=2)
     p.add_argument("--frame-stride", type=int, default=2)
     p.add_argument("--out-name", help="carpeta de salida (por defecto, el nombre del vídeo)")
+    p.add_argument("--detector", default="football", choices=["football", "coco"],
+                   help="detector de personas y balón: football (roboflow) o coco (YOLO11m, mejor en cámaras Veo de noche)")
     a = p.parse_args()
 
     out = Path("output") / (a.out_name or a.video.stem)
@@ -102,7 +104,8 @@ if __name__ == "__main__":
             (out / "homographies_prev.csv").unlink(missing_ok=True)
         dets, ball, homs, meta = extract(a.video, Settings(device=a.device, max_frames=a.max_frames,
                                                                 backend=a.backend, pitch_every=a.pitch_every,
-                                                                frame_stride=a.frame_stride, pitch=pitch))
+                                                                frame_stride=a.frame_stride, pitch=pitch,
+                                                                detector=a.detector))
         dets.to_csv(out / "detections.csv", index=False)
         ball.to_csv(out / "ball_raw.csv", index=False)
         homs.to_csv(out / "homographies.csv", index=False)

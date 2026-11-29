@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -79,6 +79,9 @@ class Settings:
     tiles: str = "auto"            # detección en mosaico: auto (panorámico o imagen grande), on, off
     cmc: bool = True               # compensar el movimiento de cámara en el seguimiento (analytics/cmc.py)
     multiscale: str = "auto"       # con mosaico, también el fotograma entero (jugadores cerca de la cámara): auto, on, off
+    detector: str = "football"     # "football" (roboflow/sports) o "coco" (YOLO11m COCO: persona + balón). En cámaras
+                                   # Veo de noche el de roboflow ve ~3 personas por fotograma y el COCO ~14
+    coco_weights: str = "yolo11m.pt"  # pesos COCO (Ultralytics, AGPL-3.0); se descargan solos la primera vez
 
 
 class PitchHomography:
@@ -157,6 +160,9 @@ COREML_DIR = next((d for d in (Path(__file__).resolve().parents[1] / "models", P
 def load_models(s: Settings):
     """(detector, puntos del campo, kwargs del detector, kwargs del campo, backend usado).
     Core ML usa el Neural Engine del Mac: mismas detecciones que PyTorch, 2,4-2,8 veces más rápido (medido en M4)."""
+    if s.detector == "coco":
+        _, pitch_m, _, pitch_kw, backend = load_models(replace(s, detector="football"))
+        return CocoDetector(YOLO(s.coco_weights), s.device), pitch_m, dict(imgsz=1280), pitch_kw, f"coco+{backend}"
     det_ml, pitch_ml = COREML_DIR / f"player_{s.imgsz}.mlpackage", COREML_DIR / "pitch_640.mlpackage"
     use_ml = s.backend == "coreml" or (s.backend == "auto" and det_ml.exists() and pitch_ml.exists())
     if use_ml:
@@ -164,6 +170,26 @@ def load_models(s: Settings):
                 dict(imgsz=s.imgsz), dict(imgsz=640), "coreml")
     return (YOLO(str(PLAYER_MODEL)).to(s.device), YOLO(str(PITCH_MODEL)).to(s.device),
             dict(imgsz=s.imgsz, half=s.half), dict(half=s.half), "torch")
+
+
+class CocoDetector:
+    """Detector COCO con las clases del de roboflow: persona -> jugador, balón -> balón (sin portero ni árbitro: los
+    separan después el clasificador de equipos y los colores). Misma interfaz que YOLO: det(img, conf=..., imgsz=...)."""
+    PERSON, SPORTS_BALL = 0, 32
+
+    def __init__(self, model, device: str):
+        self.model, self.device = model, device
+
+    def __call__(self, img, **kw):
+        kw.pop("half", None)
+        results = self.model(img, classes=[self.PERSON, self.SPORTS_BALL], half=True, device=self.device, **kw)
+        for r in results:
+            data = r.boxes.data.clone()
+            cls = data[:, 5].clone()
+            data[:, 5] = (cls == self.PERSON).float() * PLAYER + (cls == self.SPORTS_BALL).float() * BALL
+            r.boxes.data = data
+            r.names = {BALL: "ball", GOALKEEPER: "goalkeeper", PLAYER: "player", REFEREE: "referee"}
+        return results
 
 
 def use_tiles(width: int, height: int, s) -> bool:
