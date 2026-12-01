@@ -81,7 +81,7 @@ class Settings:
     multiscale: str = "auto"       # con mosaico, también el fotograma entero (jugadores cerca de la cámara): auto, on, off
     detector: str = "football"     # "football" (roboflow/sports) o "coco" (YOLO11m COCO: persona + balón). En cámaras
                                    # Veo de noche el de roboflow ve ~3 personas por fotograma y el COCO ~14
-    coco_weights: str = "yolo11m.pt"  # pesos COCO (Ultralytics, AGPL-3.0); se descargan solos la primera vez
+    coco_weights: str = "yolo11m.pt"  # pesos COCO (Ultralytics, AGPL-3.0) en models/; nunca se descargan solos
 
 
 class PitchHomography:
@@ -161,8 +161,14 @@ def load_models(s: Settings):
     """(detector, puntos del campo, kwargs del detector, kwargs del campo, backend usado).
     Core ML usa el Neural Engine del Mac: mismas detecciones que PyTorch, 2,4-2,8 veces más rápido (medido en M4)."""
     if s.detector == "coco":
-        _, pitch_m, _, pitch_kw, backend = load_models(replace(s, detector="football"))
-        return CocoDetector(YOLO(s.coco_weights), s.device), pitch_m, dict(imgsz=1280), pitch_kw, f"coco+{backend}"
+        weights = coco_weights_path(s.coco_weights)
+        pitch_ml = COREML_DIR / "pitch_640.mlpackage"
+        if s.backend == "coreml" or (s.backend == "auto" and pitch_ml.exists()):
+            pitch_m, pitch_kw, backend = YOLO(str(pitch_ml), task="pose"), dict(imgsz=640), "coreml"
+        else:
+            pitch_m, pitch_kw, backend = YOLO(str(PITCH_MODEL)).to(s.device), dict(half=s.half), "torch"
+        return (CocoDetector(YOLO(str(weights)), s.device), pitch_m, dict(imgsz=s.imgsz, half=s.half), pitch_kw,
+                f"coco+{backend}")
     det_ml, pitch_ml = COREML_DIR / f"player_{s.imgsz}.mlpackage", COREML_DIR / "pitch_640.mlpackage"
     use_ml = s.backend == "coreml" or (s.backend == "auto" and det_ml.exists() and pitch_ml.exists())
     if use_ml:
@@ -170,6 +176,17 @@ def load_models(s: Settings):
                 dict(imgsz=s.imgsz), dict(imgsz=640), "coreml")
     return (YOLO(str(PLAYER_MODEL)).to(s.device), YOLO(str(PITCH_MODEL)).to(s.device),
             dict(imgsz=s.imgsz, half=s.half), dict(half=s.half), "torch")
+
+
+def coco_weights_path(name: str) -> Path:
+    """Pesos COCO solo desde models/ (o una ruta explícita): Pizarra funciona sin conexión y no descarga modelos."""
+    p = Path(name)
+    for cand in (p, MODELS / p.name):
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        f"No se encuentra {p.name}. --detector coco necesita los pesos COCO de Ultralytics en {MODELS}/ "
+        f"(https://github.com/ultralytics/assets/releases/download/v8.3.0/{p.name}). No se descargan automáticamente.")
 
 
 class CocoDetector:
@@ -181,8 +198,7 @@ class CocoDetector:
         self.model, self.device = model, device
 
     def __call__(self, img, **kw):
-        kw.pop("half", None)
-        results = self.model(img, classes=[self.PERSON, self.SPORTS_BALL], half=True, device=self.device, **kw)
+        results = self.model(img, classes=[self.PERSON, self.SPORTS_BALL], device=self.device, **kw)
         for r in results:
             data = r.boxes.data.clone()
             cls = data[:, 5].clone()

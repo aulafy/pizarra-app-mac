@@ -54,7 +54,8 @@ if __name__ == "__main__":
     p.add_argument("--frame-stride", type=int, default=2)
     p.add_argument("--out-name", help="carpeta de salida (por defecto, el nombre del vídeo)")
     p.add_argument("--detector", default="football", choices=["football", "coco"],
-                   help="detector de personas y balón: football (roboflow) o coco (YOLO11m, mejor en cámaras Veo de noche)")
+                   help="detector de personas y balón: football (roboflow) o coco (EXPERIMENTAL: YOLO11m, mejor en cámaras Veo "
+                        "de noche; necesita models/yolo11m.pt; no separa árbitro ni porteros)")
     a = p.parse_args()
 
     out = Path("output") / (a.out_name or a.video.stem)

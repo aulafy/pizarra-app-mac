@@ -24,11 +24,18 @@ class FakeYolo:
 class CocoDetector(unittest.TestCase):
     def test_maps_classes_and_filters(self):
         fake = FakeYolo([[0, 0, 10, 20, 0.9, 0], [5, 5, 7, 7, 0.4, 32]])
-        r = pipeline.CocoDetector(fake, "cpu")(object(), conf=0.1, imgsz=1280, half=True)[0]
+        r = pipeline.CocoDetector(fake, "cpu")(object(), conf=0.1, imgsz=1024, half=False)[0]
         self.assertEqual(r.boxes.data[:, 5].tolist(), [pipeline.PLAYER, pipeline.BALL])
         self.assertEqual(fake.kwargs["classes"], [0, 32])
         self.assertEqual(fake.kwargs["conf"], 0.1)
+        self.assertEqual(fake.kwargs["imgsz"], 1024)      # respeta --imgsz
+        self.assertIs(fake.kwargs["half"], False)        # respeta half del llamante
         self.assertEqual(r.names[pipeline.BALL], "ball")
+
+    def test_missing_weights_no_download(self):
+        with self.assertRaises(FileNotFoundError) as cm:
+            pipeline.coco_weights_path("no-such-coco-weights.pt")
+        self.assertIn("models", str(cm.exception))
 
     def test_default_is_football(self):
         self.assertEqual(pipeline.Settings().detector, "football")
