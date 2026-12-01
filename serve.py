@@ -147,6 +147,52 @@ def video_of(mid: str) -> Path:
     return up if up.exists() else ROOT / "sports" / "examples" / "soccer" / "data" / f"{mid}.mp4"
 
 
+MOV_DIR = DATA / "movimiento"                                # informes del análisis del movimiento (experimental)
+MOV_JOB: dict = {"running": False, "id": None, "name": None, "error": None, "log": None}
+MOV_MAX_S = 20.0
+
+
+def run_movement(mid: str, start: float, end: float, track: int | None, box: list | None = None) -> None:
+    """Análisis del movimiento (experimental) de un tramo corto: analytics/movimiento/analizar.py en otro proceso."""
+    name = f"{int(start * 10):06d}_{int(end * 10):06d}" + (f"_t{track}" if track is not None else "")
+    MOV_JOB.update(running=True, id=mid, name=name, error=None, log=None)
+    cmd = [PY, "-m", "analytics.movimiento.analizar", "--inicio", str(start), "--fin", str(end),
+           "--nombre", name, "--salidas", str(MOV_DIR / mid), "--volver", f"../../../../movimiento.html?id={mid}"]
+    out = ROOT / "output" / mid
+    if track is not None and (out / "detections.csv").exists():
+        cmd += ["--partido", str(out), "--track", str(track), "--video", str(video_of(mid))]
+    else:
+        cmd.insert(3, str(video_of(mid)))
+        if box:
+            cmd += ["--caja", *[str(round(v, 1)) for v in box]]
+    try:
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        if r.returncode:
+            msg = (r.stderr or r.stdout).strip().splitlines()
+            MOV_JOB.update(error=(msg[-1] if msg else "El análisis falló")[:300], log=(r.stderr or "")[-2000:])
+    except Exception as e:  # noqa: BLE001
+        MOV_JOB["error"] = str(e)[:300]
+    finally:
+        MOV_JOB["running"] = False
+
+
+def movement_reports(mid: str) -> list:
+    base = MOV_DIR / Path(mid).name
+    if not base.exists():
+        return []
+    rows = []
+    for d in sorted(base.iterdir()):
+        if (d / "informe.html").exists():
+            m = json.loads((d / "metricas.json").read_text()) if (d / "metricas.json").exists() else {}
+            rows.append(dict(name=d.name, url=f"data/movimiento/{base.name}/{d.name}/informe.html",
+                             tramo=m.get("tramo"), avisos=len(m.get("avisos") or [])))
+    return rows
+
+
+def models_status_item(key: str) -> bool:
+    return any(i["id"] == key and i["ok"] for i in models_status()["items"])
+
+
 def run_recalibration(mid: str) -> None:
     """Calibración manual: flujo óptico de la cámara + anclas marcadas por el usuario."""
     video = video_of(mid)
@@ -220,6 +266,7 @@ def models_status() -> dict:
                                                M / "football-pitch-detection.pt", D / "football-pitch-detection.pt")),
         dict(id="equipos", required=True, ok=have(M / "siglip-base-patch16-224", hub / "models--google--siglip-base-patch16-224"),
              note="si falta, se descarga sola en el primer análisis (hace falta internet)"),
+        dict(id="movimiento", required=False, ok=have(M / "movimiento" / "rtmpose-m_simcc-body7_pt-body7-halpe26_700e-256x192-4d3e73dd_20230605.onnx")),
         dict(id="dorsales", required=False, ok=have(M / "Qwen3-VL-4B-Instruct-4bit", M / "Qwen2.5-VL-7B-Instruct-4bit",
                                                    hub / "models--mlx-community--Qwen3-VL-4B-Instruct-4bit",
                                                    hub / "models--mlx-community--Qwen2.5-VL-7B-Instruct-4bit")),
@@ -548,6 +595,8 @@ class Handler(SimpleHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "escaneo"] and parts[3] == "labels":
             f = DATA / "escaneo" / Path(parts[2]).name / "labels.json"
             return self._json(json.loads(f.read_text()) if f.exists() else {})
+        if len(parts) == 3 and parts[:2] == ["api", "movimiento"]:
+            return self._json(dict(reports=movement_reports(parts[2]), job=MOV_JOB))
         if parts == ["api", "version"]:
             rd = lambda f: (ROOT / f).read_text().strip() if (ROOT / f).exists() else None  # noqa: E731
             return self._json(dict(version=rd("VERSION"), build=rd(".version")))
@@ -688,6 +737,28 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._err(400, "Falta el partido o la pregunta")
             teams = {k: (m.get("teams") or {}).get(k, {}).get("name") or k for k in "AB"}
             return self._json(ask.translate(q, teams, m.get("our") or "A"))
+        if parts == ["api", "movimiento"]:
+            # análisis del movimiento (experimental): un tramo corto de un partido de la biblioteca
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+                mid, start, end = str(body.get("id") or ""), float(body.get("start")), float(body.get("end"))
+                track = int(body["track"]) if body.get("track") not in (None, "") else None
+                box = [float(v) for v in body["box"]][:4] if body.get("box") else None
+                if box is not None and (len(box) != 4 or box[2] <= box[0] or box[3] <= box[1]):
+                    box = None
+            except (json.JSONDecodeError, TypeError, ValueError, KeyError):
+                return self._err(400, "Faltan el partido, el inicio o el final")
+            if not any(x["id"] == mid for x in load()) or not video_of(mid).exists():
+                return self._err(404, "Partido o vídeo no encontrado")
+            if not (0 <= start < end) or end - start > MOV_MAX_S:
+                return self._err(400, f"Elige un tramo de hasta {MOV_MAX_S:.0f} s")
+            if not models_status_item("movimiento"):
+                return self._err(409, "Faltan los modelos del análisis del movimiento")
+            if MOV_JOB.get("running"):
+                return self._err(409, "Ya hay un análisis del movimiento en marcha")
+            MOV_JOB.update(running=True, id=mid, error=None)
+            threading.Thread(target=run_movement, args=(mid, start, end, track, box), daemon=True).start()
+            return self._json(MOV_JOB, 202)
         if parts == ["api", "news", "update"]:
             if NEWS_JOB.get("running"):
                 return self._json(NEWS_JOB, 202)

@@ -59,6 +59,22 @@
      ]
     }
    ]
+  },
+  "movimiento": {
+   "title": "Análisis del movimiento (experimental)",
+   "items": [
+    {
+     "installs": "movimiento",
+     "format": "zip",
+     "files": [
+      {
+       "name": "movimiento.zip",
+       "size": 146137387,
+       "sha256": "c29e138de83b46dfb87b37b420bc3b242f13ff33b4e665eae715bc9ecdb4a61c"
+      }
+     ]
+    }
+   ]
   }
  }
 }
