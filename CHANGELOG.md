@@ -19,6 +19,18 @@ here.*
 
 ## Español
 
+### 0.9.5 · 01-12-2026 · análisis del movimiento (experimental)
+- **Análisis del movimiento · experimental** (botón «Movimiento» en el partido): elige un tramo corto en el que un
+  jugador se vea grande y obtén un informe local con su esqueleto sobre el vídeo, ángulos de rodilla, cadera y
+  tobillo, inclinación del tronco, apoyos, cadencia, asimetría izquierda/derecha y gestos (golpeo, aterrizaje).
+  **Fase inicial de desarrollo:** cifras aproximadas en 2D que pueden tener errores importantes. **No es un producto
+  sanitario** ni sirve para diagnosticar, prevenir o tratar lesiones. Modelos de pose RTMPose (Apache-2.0, OpenMMLab),
+  ~146 MB, que se descargan desde la propia página.
+- **Equipos más fiables** con petos, de noche o con focos: si el reparto por apariencia sale desequilibrado, se usa el
+  color del torso de cada jugador, y el árbitro deja de contar en un equipo (#3).
+- **La calibración se comprueba con los jugadores**: si salen amontonados o fuera del campo, esos momentos se quedan
+  sin posiciones y la calidad deja de marcarse como «buena» (#4).
+
 ### 0.9.4 · 28-11-2026 · exportaciones estándar
 - **Tracking en formato Metrica** (pestaña «Datos y exportar»): posiciones de jugadores y balón a 25 fps, que se abren
   con kloppy, codeball, socceraction y otras librerías de análisis.
@@ -75,6 +87,17 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 ---
 
 ## English
+
+### 0.9.5 · 1 Dec 2026 · movement analysis (experimental)
+- **Movement analysis · experimental** ("Movement" button on the match page): pick a short stretch where a player
+  is seen large and get a local report with their skeleton over the video, knee, hip and ankle angles, trunk lean,
+  foot contacts, cadence, left/right asymmetry and actions (kicks, landings). **Early stage of development:**
+  approximate 2D figures that can have large errors. **Not a medical device**, and not for diagnosing, preventing or
+  treating injuries. RTMPose pose models (Apache-2.0, OpenMMLab), ~146 MB, downloaded from the page itself.
+- **More reliable teams** with bibs, at night or under floodlights: if the appearance-based split is unbalanced, each
+  player's torso colour is used instead, and the referee no longer counts for a team (#3).
+- **Calibration is checked against the players**: if they pile up or fall off the pitch, those moments get no
+  positions and the quality is no longer reported as "good" (#4).
 
 ### 0.9.4 · 28 Nov 2026 · standard exports
 - **Tracking in Metrica format** ("Data and export" tab): player and ball positions at 25 fps, which open with kloppy,

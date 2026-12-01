@@ -51,6 +51,7 @@ networkx==3.7
 numba==0.68.1
 numpy==2.3.5
 nvidia-ml-py==13.615.71
+onnxruntime==1.32.0
 opencv-python==5.1.0.95
 packaging==26.3
 pandas==3.1.1

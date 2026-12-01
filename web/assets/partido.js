@@ -20,6 +20,15 @@ $("povLink").addEventListener("click", (event) => {
   location.href = `primera-persona.html?${params}`;
 });
 
+$("movLink").addEventListener("click", (event) => {
+  // análisis del movimiento (experimental): el instante actual y, si hay jugador seleccionado, su recuadro
+  event.preventDefault();
+  const params = new URLSearchParams({ id: state.id, t: (video.currentTime || 0).toFixed(2) });
+  const b = state.selected != null && (state.data.boxes[state.frame] || []).find((x) => x[0] === state.selected);
+  if (b) params.set("box", b.slice(1, 5).map((v) => Math.round(v)).join(","));
+  location.href = `movimiento.html?${params}`;
+});
+
 // ---------- identidad de equipos y jugadores ----------
 // Círculo bajo los pies con un halo que contrasta con el césped: una equipación oscura (negro, granate, rayas que
 // salen grises) no se veía sobre la hierba. Halo blanco bajo colores oscuros y oscuro bajo los claros.

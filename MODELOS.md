@@ -26,6 +26,10 @@ Opcional, solo si quieres que Pizarra **lea los dorsales**: los dos trozos `qwen
 (2,9 GB en total). Para juntarlos y abrirlos, en el Terminal y dentro de la carpeta de descargas:
 `cat qwen3-vl-4b-4bit.tar.part* | tar -xf -` (crea la carpeta `Qwen3-VL-4B-Instruct-4bit`).
 
+Opcional, solo para el **análisis del movimiento (experimental)**: `movimiento.zip` (146 MB, modelos de pose RTMPose y
+YOLOX de OpenMMLab, Apache-2.0). Se descarga desde la página «Movimiento» de un partido; a mano, descomprímelo dentro de
+`models` (crea la carpeta `movimiento`).
+
 ### Dónde ponerlos, paso a paso
 
 1. Abre el **Finder**, menú **Ir → Ir a la carpeta…** y escribe `~/Library/Application Support/Pizarra/app` (con la app instalada desde el .dmg).

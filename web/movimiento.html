@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pizarra · Análisis del movimiento (experimental)</title>
+  <link rel="icon" href="assets/logo.svg">
+  <link rel="stylesheet" href="assets/brand.css">
+  <style>
+    .mov { max-width: 960px; margin: 0 auto; padding: 20px 24px 40px; }
+    .mov h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
+    .aviso { border: 1px solid #c9952e; background: rgba(230, 184, 74, .12); border-radius: var(--radius); padding: 12px 16px; margin: 14px 0 18px; font-size: 14px; line-height: 1.5; }
+    .aviso b { color: #e6b84a; }
+    .panel { border: 1px solid var(--line); background: var(--card); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+    .row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+    .row input { height: 34px; width: 110px; border-radius: var(--radius-sm); border: 1px solid var(--line-2); background: var(--card-2); color: var(--text); padding: 0 8px; font: inherit; }
+    .estado { margin-top: 10px; font-size: 14px; min-height: 20px; }
+    .estado.error { color: #ff7a5c; }
+    ul.informes { list-style: none; padding: 0; margin: 0; }
+    ul.informes li { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    ul.informes li:last-child { border-bottom: 0; }
+    .consejos { font-size: 13px; color: var(--muted); line-height: 1.5; margin: 8px 0 0; padding-left: 18px; }
+  </style>
+</head>
+<body>
+  <header class="topbar"></header>
+  <main class="mov">
+    <h1>Análisis del movimiento <span class="muted small">· experimental</span></h1>
+    <div class="muted small" id="partido"></div>
+
+    <div class="aviso" role="note">
+      <b>Función experimental, en fase inicial de desarrollo.</b> Estima ángulos de rodilla, cadera y tobillo, apoyos,
+      cadencia y algunos gestos (golpeo, aterrizaje) a partir de la pose 2D del jugador en el vídeo. Las cifras son
+      aproximadas y pueden tener errores importantes.
+      <b>No es un producto sanitario:</b> no sirve para diagnosticar, prevenir ni tratar lesiones ni para tomar decisiones
+      médicas. Todo se calcula en este ordenador; si el vídeo es de menores, no compartas los informes sin permiso.
+    </div>
+
+    <section class="panel" id="faltanModelos" hidden>
+      <p style="margin-top:0">Hacen falta los modelos de pose (unos 146 MB, licencia Apache-2.0, de OpenMMLab).</p>
+      <button class="btn primary" id="descargar">Descargar modelos</button>
+      <div class="estado" id="estadoModelos"></div>
+    </section>
+
+    <section class="panel">
+      <div class="row">
+        <label>Inicio (s)<input type="number" id="inicio" min="0" step="0.1"></label>
+        <label>Final (s)<input type="number" id="fin" min="0" step="0.1"></label>
+        <button class="btn primary" id="analizar">Analizar tramo</button>
+      </div>
+      <div class="small muted" id="jugador" style="margin-top:8px"></div>
+      <ul class="consejos">
+        <li>Tramos cortos (hasta 20 s; mejor 3–10 s) en los que el jugador se vea grande, al menos un tercio del alto de la imagen.</li>
+        <li>Para elegir jugador, selecciónalo en el vídeo del partido antes de pulsar «Movimiento». Si no, se sigue a la persona más grande.</li>
+        <li>De perfil se miden las flexiones; de frente, el ángulo frontal de rodilla. Con la cámara lejos de la grada, casi nada es fiable.</li>
+      </ul>
+      <div class="estado" id="estado" aria-live="polite"></div>
+    </section>
+
+    <section class="panel">
+      <h2 style="margin:0 0 8px;font-size:16px">Informes de este partido</h2>
+      <ul class="informes" id="informes"><li class="muted">Ninguno todavía.</li></ul>
+    </section>
+  </main>
+  <script src="assets/common.js"></script>
+  <script src="assets/movimiento.js"></script>
+</body>
+</html>
