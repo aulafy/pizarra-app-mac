@@ -165,7 +165,15 @@ if __name__ == "__main__":
         try:
             from analytics.fixedcal import FixedCamera
             cam = FixedCamera.from_dict(meta["fixed_camera"]) if meta.get("fixed_camera") else None
-            return calib_check(a.video, res_["H"], _fm(meta), camera=cam)
+            chk = calib_check(a.video, res_["H"], _fm(meta), camera=cam)
+            # las líneas pueden encajar con una calibración equivocada; si los jugadores salen amontonados o fuera
+            # del campo en buena parte del vídeo, la etiqueta no puede ser «buena» (issue #4)
+            pl = meta.get("calibration_plausibility") or {}
+            share = pl.get("implausible_share") or 0
+            if pl.get("checked", 0) >= 10 and share > 0.15 and chk.get("label") == "buena":
+                chk = dict(chk, label="mala" if share > 0.4 else "dudosa", label_lines="buena",
+                           reason=f"jugadores inverosímiles en el {share:.0%} de los fotogramas comprobados")
+            return chk
         except Exception as e:  # noqa: BLE001
             return dict(score=None, label="error", error=str(e)[:200])
 

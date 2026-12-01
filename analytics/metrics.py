@@ -656,6 +656,15 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
             meta["broadcast"] = dict(binfo, cuts_per_min=round(cuts / minutes, 2))
         dets = reproject(dets, Hs, "foot_x_px", "foot_y_px")
         ball_raw = reproject(ball_raw, Hs, "x_px", "y_px")
+        # los jugadores delatan calibraciones que encajan con las líneas pero están mal (issue #4): fuera esos fotogramas
+        if meta.get("plausibility_gate", True) and Hs:
+            from .calib_gate import plausibility
+            bad, pinfo = plausibility(dets, Hs, pitch, fps, float(meta.get("width", 1920)))
+            meta["calibration_plausibility"] = pinfo
+            if bad:
+                Hs = {f: H for f, H in Hs.items() if f not in bad}
+                dets = reproject(dets, Hs, "foot_x_px", "foot_y_px")
+                ball_raw = reproject(ball_raw, Hs, "x_px", "y_px")
     if Hs:
         # Fuera del campo con la calibración definitiva (público, banquillo) -> fuera
         off = (dets["x"] < -4) | (dets["x"] > pitch.length + 4) | (dets["y"] < -4) | (dets["y"] > pitch.width + 4)

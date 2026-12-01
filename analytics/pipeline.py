@@ -475,6 +475,10 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     hom = PitchHomography(s.kp_conf, pitch=s.pitch)
     id_offset, max_id = 0, 0
     team_votes: dict[int, list[int]] = defaultdict(list)
+    track_cols: dict[int, list] = defaultdict(list)       # color del torso por track (teamcolor.refine, issue #3)
+    track_v: dict[int, list] = defaultdict(list)
+    track_kit: dict[int, list] = defaultdict(list)        # color dominante (BGR) para mostrar la equipación
+    from .teamcolor import torso_lab as _torso_lab
     prev_hist = None
     segment = 0
 
@@ -565,11 +569,14 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                 h = c.shape[0]
                 torso = c[int(h * 0.15):int(h * 0.5)]
                 if torso.size:
-                    kit_v[int(p)].append(float(cv2.cvtColor(torso, cv2.COLOR_BGR2HSV)[..., 2].mean()))
+                    track_v[ids[i]].append(float(cv2.cvtColor(torso, cv2.COLOR_BGR2HSV)[..., 2].mean()))
                     # color de la camiseta: mediana de los píxeles del torso que no son césped
                     dom = dominant_color(torso)
                     if dom is not None:
-                        kit_bgr[int(p)].append(dom)
+                        track_kit[ids[i]].append(dom)
+                    tl = _torso_lab(torso)
+                    if tl is not None:
+                        track_cols[ids[i]].append(tl)
 
         for i in range(len(people)):
             x1, y1, x2, y2 = people.xyxy[i]
@@ -584,6 +591,12 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                'foot_x_px', 'foot_y_px', 'x', 'y', 'on_pitch_auto']
     dets = pd.DataFrame(rows, columns=columns)
     votes = {tid: Counter(v).most_common(1)[0][0] for tid, v in team_votes.items() if v}
+    # comprobación con el color del torso: petos, focos, árbitro sin clase propia (issue #3)
+    from .teamcolor import refine as _refine_teams
+    votes, team_check = _refine_teams(votes, track_cols)
+    for tid, t in votes.items():
+        kit_v[t].extend(track_v.get(tid, []))
+        kit_bgr[t].extend(track_kit.get(tid, []))
     # Equipo 0 ("A") = equipación más clara, para que el nombre no dependa del azar de KMeans
     swapped = bool(kit_v[0] and kit_v[1] and np.mean(kit_v[0]) < np.mean(kit_v[1]))
     if swapped:
@@ -610,6 +623,7 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                 team_fit_seconds=round(fit_seconds, 1), pitch_every=s.pitch_every,
                 kit_colors=kit_colors, kit_colors_v=KIT_COLORS_V,
                 kit_brightness=dict(zip("AB", sorted((round(float(np.mean(v)), 1) for v in kit_v.values() if v), reverse=True))))
+    meta["team_check"] = team_check
     meta["multiscale"] = ms_info if ms_info is not None else dict(on=s.multiscale == "on")
     if flow_rows:                                         # lo guarda analyze.py (camera_flow.npz) y lo quita de meta
         meta["cmc"] = True
