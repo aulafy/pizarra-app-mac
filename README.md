@@ -1,3 +1,7 @@
+<p align="center"><img src="assets/pizarra.svg" width="560" alt="Pizarra · Football match analysis"></p>
+
+> **Pizarra is under continuous development.** Estimates may change between versions. [Coach’s quick guide](QUICKSTART.md)
+
 # Pizarra para Mac · Pizarra for Mac
 
 *Español abajo · English below*
