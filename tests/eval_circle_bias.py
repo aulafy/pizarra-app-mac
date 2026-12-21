@@ -14,13 +14,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-p = argparse.ArgumentParser(); p.add_argument("src", type=Path); p.add_argument("--n", type=int, default=120); a = p.parse_args()
+p = argparse.ArgumentParser(); p.add_argument("src", type=Path); p.add_argument("--n", type=int, default=120); p.add_argument("--model", default=None); a = p.parse_args()
 import supervision as sv  # noqa: E402
 from ultralytics import YOLO  # noqa: E402
 from analytics.circlefix import refine  # noqa: E402
 from analytics.pipeline import COREML_DIR  # noqa: E402
 
-model = YOLO(str(COREML_DIR / "pitch_640.mlpackage"), task="pose")
+model = YOLO(a.model or str(COREML_DIR / "pitch_640.mlpackage"), task="pose")
 if a.src.is_dir():
     files = sorted(f for f in a.src.rglob("*.jpg") if not f.name.startswith("._"))
     frames = (cv2.imread(str(f)) for f in files[:: max(1, len(files) // a.n)])
@@ -37,10 +37,10 @@ ratios, seen = [], 0
 for img in frames:
     if img is None:
         continue
-    kp = sv.KeyPoints.from_ultralytics(model(img, verbose=False, imgsz=640)[0])
-    if not len(kp.xy):
+    r = model(img, verbose=False, imgsz=640)[0]                  # sin supervision: su versión cambia entre máquinas
+    if r.keypoints is None or not len(r.keypoints.xy) or r.keypoints.conf is None:
         continue
-    xy, cf = kp.xy[0], kp.confidence[0]
+    xy, cf = r.keypoints.xy[0].cpu().numpy(), r.keypoints.conf[0].cpu().numpy()
     if cf[30] < 0.5 or cf[31] < 0.5 or max(cf[13], cf[14], cf[15], cf[16]) < 0.5:
         continue
     seen += 1

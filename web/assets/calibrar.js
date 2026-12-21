@@ -6,6 +6,7 @@ const C = {
   id: qs("id"), match: null, data: null, fps: 25, n: 0, w: 1920, h: 1080,
   frame: 0, anchors: new Map(),   // frame -> [{id, x, y}]
   landmarks: [], lines: [], byId: {}, selected: null, selPoint: null, drag: null, dirty: false,
+  guia: null, mask: null, maskKey: null, best: [],   // calibración guiada: cámara fija, capa de líneas, mejores fotogramas
 };
 const video = $("video"), overlay = $("overlay"), plan = $("plan");
 
@@ -32,7 +33,36 @@ function errors(f, H) {
   });
 }
 
+// Error de cada punto con la calibración hecha SIN él (validación cruzada): con lo justo, el ajuste siempre
+// encaja; si al quitar un punto los demás no lo predicen, la calibración no está comprobada.
+// ¿Los puntos del campo marcados están casi en una línea? Entonces la homografía no queda fijada en la otra dirección
+// aunque el error salga bajo. Ancho de la nube en metros en su dirección más estrecha (componentes principales).
+function anchoNube(f) {
+  const q = ptsOf(f).map((p) => lmOf(p.id)).filter((lm) => !lm.line && Number.isFinite(lm.x) && Number.isFinite(lm.y));
+  if (q.length < 3) return null;
+  const mx = q.reduce((s, p) => s + p.x, 0) / q.length, my = q.reduce((s, p) => s + p.y, 0) / q.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of q) { sxx += (p.x - mx) ** 2; syy += (p.y - my) ** 2; sxy += (p.x - mx) * (p.y - my); }
+  sxx /= q.length; syy /= q.length; sxy /= q.length;
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy;
+  const lmin = Math.max(0, tr / 2 - Math.sqrt(Math.max(0, tr * tr / 4 - det)));
+  return 2 * Math.sqrt(lmin);                               // ± 1 desviación típica en la dirección estrecha
+}
+
+function looErrors(f) {
+  const pts = ptsOf(f);
+  return pts.map((p, i) => {
+    const rest = pts.filter((_, j) => j !== i);
+    const H = homSolve(rest.map((q) => [[q.x, q.y], [lmOf(q.id).x, lmOf(q.id).y]]));
+    if (!H) return null;
+    const q = homApply(H, p.x, p.y), lm = lmOf(p.id);
+    if (!q) return null;
+    return Math.hypot(Number.isNaN(lm.x) ? 0 : q[0] - lm.x, Number.isNaN(lm.y) ? 0 : q[1] - lm.y);
+  });
+}
+
 // ---------- dibujo ----------
+let mira = null;                                          // dónde está la mira del teclado, en píxeles del vídeo
 function drawOverlay() {
   const { ctx, w } = fitCanvas(overlay);
   ctx.clearRect(0, 0, overlay.width, overlay.height);
@@ -57,11 +87,15 @@ function drawOverlay() {
     ctx.strokeStyle = "rgba(0,0,0,.7)"; ctx.lineWidth = 3;
     ctx.strokeText(shortName(p.id), x + 12, y); ctx.fillText(shortName(p.id), x + 12, y);
   });
+  if (mira && C.selected && document.activeElement === overlay) {   // mira del teclado
+    const x = mira[0] * s, y = mira[1] * s;
+    for (const [c, g] of [["#0b0f0d", 4], ["#ffdc45", 2]]) { ctx.strokeStyle = c; ctx.lineWidth = g; ctx.beginPath(); ctx.moveTo(x - 16, y); ctx.lineTo(x - 4, y); ctx.moveTo(x + 4, y); ctx.lineTo(x + 16, y); ctx.moveTo(x, y - 16); ctx.lineTo(x, y - 4); ctx.moveTo(x, y + 4); ctx.lineTo(x, y + 16); ctx.stroke(); }
+  }
   $("hintPill").textContent = C.selected ? `Haz clic en la imagen: ${C.byId[C.selected].name}${C.byId[C.selected].line ? " (en cualquier sitio de la línea)" : ""}` : ptsOf(C.frame).length ? "Arrastra un punto para ajustarlo" : "Elige un punto o una línea en el plano →";
 }
 
 function shortName(id) {
-  const n = labelOf(id);
+  const n = (window.t || String)(labelOf(id));           // traducir antes de recortar: un texto cortado ya no se reconoce
   return n.length > 34 ? n.slice(0, 32) + "…" : n;
 }
 
@@ -110,7 +144,7 @@ function drawPlan() {
 function drawSide() {
   const pts = ptsOf(C.frame), H = frameH(C.frame), errs = H ? errors(C.frame, H) : [];
   $("frameInfo").textContent = `· ${mmss(C.frame / C.fps)} (frame ${C.frame})`;
-  $("pts").innerHTML = pts.length ? pts.map((p, i) => `<div class="pt ${C.selPoint === p.id ? "sel" : ""}" data-id="${p.id}">
+  $("pts").innerHTML = pts.length ? pts.map((p, i) => `<div class="pt ${C.selPoint === p.id ? "sel" : ""}" data-id="${p.id}" tabindex="0" data-pulsa>
       <span>${esc(labelOf(p.id))}</span>
       <span class="err ${errs[i] > 1.5 ? "bad" : ""}">${H ? `${fmt(errs[i], 1)} m` : ""}</span>
       <button data-del="${p.id}" title="Quitar" aria-label="Quitar punto"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>`).join("")
@@ -121,9 +155,13 @@ function drawSide() {
   if (!H) { q.className = "quality"; q.textContent = pts.length ? "Aún no hay bastantes puntos para la vista previa de este fotograma (4 puntos, o menos si añades clics sobre líneas). Aun así, ya cuentan en el ajuste conjunto." : "Marca puntos o líneas que se vean en este fotograma."; }
   else {
     const maxe = Math.max(...errs);
+    const loo = looErrors(C.frame), unk = loo.filter((e) => e == null).length, maxl = Math.max(0, ...loo.filter((e) => e != null));
     if (neq <= 8) { q.className = "quality warn"; q.textContent = "Con lo justo para calibrar, siempre encaja: añade 1–2 puntos más para comprobar que es correcto."; }
-    else if (maxe <= 1.0) { q.className = "quality ok"; q.textContent = `Calibración coherente: error máximo ${fmt(maxe, 1)} m.`; }
-    else { q.className = "quality warn"; q.textContent = `Hay un punto que no encaja (${fmt(maxe, 1)} m): revisa el marcado en rojo.`; }
+    else if ((anchoNube(C.frame) ?? 99) < 4) { q.className = "quality warn"; q.textContent = "Los puntos están casi en una misma línea del campo: así la calibración no queda fijada aunque encaje. Añade un punto lejos de esa línea (otra área, el círculo o una esquina)."; }
+    else if (maxe > 1.0) { q.className = "quality warn"; q.textContent = `Hay un punto que no encaja (${fmt(maxe, 1)} m): revisa el marcado en rojo.`; }
+    else if (unk) { q.className = "quality warn"; q.textContent = `Encaja, pero aún no se puede comprobar: sin ${unk === 1 ? "uno de los puntos" : `${unk} de los puntos`} no queda bastante para calibrar. Añade puntos en otra zona del campo (no todos en la misma línea).`; }
+    else if (maxl <= 2.0) { q.className = "quality ok"; q.textContent = `Calibración comprobada: quitando cada punto, los demás lo predicen con ${fmt(maxl, 1)} m de error como mucho.`; }
+    else { q.className = "quality warn"; q.textContent = `Encaja con los puntos marcados, pero no se sostiene: quitando un punto, los demás lo sitúan a ${fmt(maxl, 1)} m. Revisa qué es cada línea o añade puntos en otra zona.`; }
   }
   const frames = [...C.anchors.keys()].filter((f) => ptsOf(f).length).sort((a, b) => a - b);
   const res = C.data?.calibration?.residual_m || {};
@@ -132,12 +170,68 @@ function drawSide() {
     const tag = r == null ? "" : ` · <span style="color:${r > 1.5 ? "var(--warn)" : "var(--accent)"}">${fmt(r, 1)} m</span>`;
     return `<button data-frame="${f}" class="${f === C.frame ? "cur" : ""}" title="${r == null ? "Aún no aplicado" : "Error medio de sus puntos tras aplicar"}">${mmss(f / C.fps)}<em>${ptsOf(f).length} pts${tag}</em></button>`;
   }).join("") : `<div class="empty">Ninguno. Hacen falta al menos 4 puntos en total, que no estén todos en la misma línea.</div>`;
-  $("anchorStrip").innerHTML = frames.map((f) => `<i class="${ptsOf(f).length < 4 ? "partial" : ""}" style="left:${(100 * f) / Math.max(1, C.n - 1)}%" data-frame="${f}" title="${mmss(f / C.fps)}"></i>`).join("");
+  $("anchorStrip").innerHTML = frames.map((f) => `<i data-teclado="lista de fotogramas" class="${ptsOf(f).length < 4 ? "partial" : ""}" style="left:${(100 * f) / Math.max(1, C.n - 1)}%" data-frame="${f}" title="${mmss(f / C.fps)}"></i>`).join("");
   $("timeLabel").textContent = mmss(C.frame / C.fps);
   $("slider").value = C.frame;
 }
 
-function render() { drawOverlay(); drawPlan(); drawSide(); C.onRender?.(); }
+function render() { drawOverlay(); drawPlan(); drawSide(); drawBest(); C.onRender?.(); }
+
+// ---------- calibración guiada: líneas detectadas e imán ----------
+const lineLayer = $("lineLayer"), bgLayer = $("bgLayer");
+let linesTimer = null;
+function layerKey() { return $("showBg").checked && C.guia?.fija ? "fondo" : String(C.frame); }
+function loadLines() {
+  bgLayer.hidden = !($("showBg").checked && C.guia?.fija);
+  if (!$("showLines").checked) { lineLayer.hidden = true; C.mask = null; C.maskKey = null; return; }
+  const key = layerKey();
+  if (key === C.maskKey) { lineLayer.hidden = false; return; }
+  lineLayer.hidden = true; C.mask = null;
+  clearTimeout(linesTimer);
+  linesTimer = setTimeout(async () => {
+    try {
+      const r = await api(`/api/matches/${encodeURIComponent(C.id)}/guia?lineas=${key}`);
+      if (key !== layerKey()) return;                     // el usuario ya se ha movido a otro fotograma
+      const img = new Image();
+      img.onload = () => {
+        if (key !== layerKey()) return;
+        const cv = document.createElement("canvas"); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+        const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0);
+        const a = cx.getImageData(0, 0, cv.width, cv.height).data;
+        const m = new Uint8Array(cv.width * cv.height);
+        for (let i = 0; i < m.length; i++) m[i] = a[4 * i + 3] > 0 ? 1 : 0;
+        C.mask = { w: cv.width, h: cv.height, data: m }; C.maskKey = key;
+        lineLayer.src = img.src; lineLayer.hidden = false;
+      };
+      img.src = `${r.lineas}?t=${Date.now()}`;
+    } catch (e) { /* sin capa: se sigue marcando a mano */ }
+  }, 200);
+}
+// el clic se pega al píxel de línea detectada más cercano (radio ~14 px de pantalla), salvo con Alt
+function snap(x, y, e) {
+  if (!C.mask || e.altKey) return [x, y];
+  const { w, h, data } = C.mask, sx = w / C.w, sy = h / C.h;
+  const R = Math.round(14 * C.w / overlay.getBoundingClientRect().width * sx);
+  const cx = Math.round(x * sx), cy = Math.round(y * sy);
+  let best = null, bd = R * R + 1;
+  for (let dy = -R; dy <= R; dy++) {
+    const yy = cy + dy; if (yy < 0 || yy >= h) continue;
+    for (let dx = -R; dx <= R; dx++) {
+      const xx = cx + dx; if (xx < 0 || xx >= w) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bd && data[yy * w + xx]) { bd = d; best = [xx / sx, yy / sy]; }
+    }
+  }
+  return best || [x, y];
+}
+function drawBest() {
+  if (!C.best.length) return;
+  $("bestFrames").hidden = false;
+  $("bestList").innerHTML = C.best.map((f) => `<button data-frame="${f}" class="${f === C.frame ? "cur" : ""}">${mmss(f / C.fps)}<em>${ptsOf(f).length >= 4 ? "✓ hecho" : `${ptsOf(f).length} pts`}</em></button>`).join("");
+}
+$("bestList").addEventListener("click", (e) => { const b = e.target.closest("[data-frame]"); if (b) goto(+b.dataset.frame); });
+$("showLines").addEventListener("change", loadLines);
+$("showBg").addEventListener("change", loadLines);
 
 // ---------- navegación ----------
 function goto(f) {
@@ -145,20 +239,43 @@ function goto(f) {
   C.selPoint = null;
   video.currentTime = (C.frame + 0.5) / C.fps;
 }
-video.addEventListener("seeked", render);
+video.addEventListener("seeked", () => { render(); loadLines(); });
 
 // ---------- interacción ----------
 function imgCoords(e) {
   const r = overlay.getBoundingClientRect();
   return [(e.clientX - r.left) * C.w / r.width, (e.clientY - r.top) * C.h / r.height];
 }
+// con el teclado: en el plano las flechas eligen el punto; en el vídeo mueven la mira (o el punto ya elegido) e Intro marca
+plan.addEventListener("keydown", (e) => {
+  const paso = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+  if (e.key === "Enter" && C.selected) { e.preventDefault(); mira ??= [C.w / 2, C.h / 2]; overlay.focus(); return; }
+  if (!paso) return;
+  e.preventDefault(); e.stopPropagation();
+  const ids = [...planHits, ...lineHits].map((h) => h.id).filter((x, i, a) => a.indexOf(x) === i), i = ids.indexOf(C.selected);
+  C.selected = ids[(i < 0 ? (paso > 0 ? 0 : ids.length - 1) : i + paso + ids.length) % ids.length]; C.selPoint = null; render();
+  plan.setAttribute("aria-label", C.byId[C.selected].name);
+});
+overlay.addEventListener("keydown", (e) => {
+  const d = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] }[e.key], k = e.shiftKey ? 20 : 2;
+  const p = !C.selected && C.selPoint && ptsOf(C.frame).find((q) => q.id === C.selPoint);
+  if (d && p) { p.x = Math.round((p.x + d[0] * k / 2) * 10) / 10; p.y = Math.round((p.y + d[1] * k / 2) * 10) / 10; C.dirty = true; }
+  else if (d && C.selected) { mira ??= [C.w / 2, C.h / 2]; mira = [Math.max(0, Math.min(C.w, mira[0] + d[0] * k)), Math.max(0, Math.min(C.h, mira[1] + d[1] * k))]; }
+  else if (e.key === "Enter" && C.selected) { mira ??= [C.w / 2, C.h / 2]; marcar(...mira); e.preventDefault(); return; }
+  else return;
+  e.preventDefault(); e.stopPropagation(); render();
+});
+overlay.addEventListener("focus", () => render()); overlay.addEventListener("blur", () => render());
 overlay.addEventListener("pointerdown", (e) => {
   const [x, y] = imgCoords(e);
   const pts = ptsOf(C.frame);
   const near = pts.find((p) => Math.hypot(p.x - x, p.y - y) < 18 * C.w / overlay.getBoundingClientRect().width);
   if (near && !C.selected) { C.selPoint = near.id; C.drag = near; overlay.setPointerCapture(e.pointerId); render(); return; }
   if (!C.selected) { toast("Primero elige en el plano qué punto o línea vas a marcar"); return; }
-  const px = Math.round(x * 10) / 10, py = Math.round(y * 10) / 10;
+  marcar(...snap(x, y, e));
+});
+function marcar(sxp, syp) {
+  const pts = ptsOf(C.frame), px = Math.round(sxp * 10) / 10, py = Math.round(syp * 10) / 10;
   if (C.byId[C.selected].line) {
     // en una línea se pueden marcar varios puntos; la línea sigue elegida para seguir marcando
     const used = pts.filter((p) => base(p.id) === C.selected).map((p) => +p.id.split("#")[1] || 0);
@@ -171,7 +288,7 @@ overlay.addEventListener("pointerdown", (e) => {
   }
   C.dirty = true;
   render();
-});
+}
 overlay.addEventListener("pointermove", (e) => {
   if (!C.drag) return;
   const [x, y] = imgCoords(e);
@@ -241,7 +358,13 @@ $("applyBtn").onclick = async () => {
   } catch (e) { toast(e.message); }
 };
 async function poll() {
-  const m = await api(`/api/matches/${encodeURIComponent(C.id)}`);
+  let m;
+  try { m = await api(`/api/matches/${encodeURIComponent(C.id)}`); }
+  catch (e) {                                              // sigue preguntando: la calibración puede haber acabado cuando vuelva
+    $("status").textContent = e.caida ? "Pizarra no responde. Se vuelve a intentar solo." : e.message;
+    if (e.caida) setTimeout(poll, 3000); else $("applyBtn").disabled = false;
+    return;
+  }
   if (m.status === "processing") {
     const stage = m.stage === "recompute" ? "Recalculando métricas" : (camMode() === "fixed" ? "Calibrando la cámara fija con las líneas del campo" : "Siguiendo el movimiento de la cámara");
     $("status").innerHTML = `${stage}… ${fmt(100 * (m.progress || 0))} %<div class="bar"><i style="width:${100 * (m.progress || 0)}%"></i></div>`;
@@ -249,13 +372,43 @@ async function poll() {
     return;
   }
   $("applyBtn").disabled = false;
-  if (m.calib_error) { $("status").innerHTML = `<span style="color:var(--danger)">${esc(m.calib_error)}</span>`; return; }
+  if (m.calib_error || m.status === "error") { $("status").innerHTML = `<span style="color:var(--danger)">${esc(m.calib_error || m.error)}</span>`; return; }
   C.data = await api(`data/${encodeURIComponent(C.id)}.json?t=${Date.now()}`);
   const cal = C.data.calibration || {};
   $("status").innerHTML = cal.method === "fixed"
     ? `Cámara fija calibrada: las líneas del modelo explican el ${fmt(100 * (cal.explained ?? 0))} % de las líneas blancas detectadas (${cal.clicks} clics + ${cal.line_points} puntos de línea). <a href="partido.html?id=${encodeURIComponent(C.id)}">Abrir análisis</a>`
     : `Calibración aplicada: ${fmt(100 * (cal.coverage ?? 0))} % del vídeo calibrado. Revisa otros fotogramas: la línea discontinua muestra el resultado. <a href="partido.html?id=${encodeURIComponent(C.id)}">Abrir análisis</a>`;
   render();
+  drawPreview().catch(() => {});
+}
+
+
+// ---------- vista previa en 3 fotogramas: la calibración del servidor sobre momentos sin puntos marcados ----------
+async function drawPreview() {
+  const hs = C.data?.homs; if (!hs?.H) return;
+  const marked = [...C.anchors.keys()];
+  const ok = (f) => currentHFromData(f) && !marked.some((m) => Math.abs(m - f) < 5 * C.fps);
+  const frames = [0.2, 0.5, 0.8].map((q) => {
+    for (let d = 0; d < C.n * 0.15; d += C.fps) for (const f of [q * C.n + d, q * C.n - d]) if (f >= 0 && f < C.n && ok(f)) return Math.round(f);
+    return null;
+  }).filter((f) => f != null);
+  if (!frames.length) return;
+  $("preview").hidden = false;
+  const v = document.createElement("video"); v.muted = true; v.src = video.currentSrc || video.src;
+  await new Promise((res) => v.addEventListener("loadeddata", res, { once: true }));
+  const list = $("previewList"); list.innerHTML = "";
+  for (const f of frames) {
+    await new Promise((res) => { v.addEventListener("seeked", res, { once: true }); v.currentTime = (f + 0.5) / C.fps; });
+    const cv = document.createElement("canvas"); cv.width = 320; cv.height = Math.round(320 * C.h / C.w);
+    cv.style.cssText = "width:100%;border-radius:6px;display:block"; cv.setAttribute("aria-hidden", "true");
+    const bt = document.createElement("button"); bt.type = "button"; bt.title = mmss(f / C.fps); bt.setAttribute("aria-label", mmss(f / C.fps));
+    bt.style.cssText = "background:none;border:0;padding:0;cursor:pointer;display:block;width:100%;border-radius:6px"; bt.className = "con-foco"; bt.appendChild(cv);
+    const ctx = cv.getContext("2d"); ctx.drawImage(v, 0, 0, cv.width, cv.height);
+    const Hpi = homInv(currentHFromData(f));
+    if (Hpi) drawPitchOnImage(ctx, Hpi, cv.width / C.w, { color: "rgba(159,232,112,.95)", width: 1.5, imgW: C.w, imgH: C.h });
+    bt.onclick = () => goto(f);
+    list.appendChild(bt);
+  }
 }
 
 (async function init() {
@@ -263,8 +416,10 @@ async function poll() {
   C.match = await api(`/api/matches/${encodeURIComponent(C.id)}`);
   const A = teamInfo(C.match, "A"), B = teamInfo(C.match, "B");
   renderTopbar("match", [{ text: "Partidos", href: "index.html" }, { text: `${A.name} – ${B.name}`, href: `partido.html?id=${encodeURIComponent(C.id)}` }, { text: "Calibrar campo" }]);
-  $("navExtra").innerHTML = `<a href="partido.html?id=${encodeURIComponent(C.id)}">Análisis</a><a class="active" href="calibrar.html?id=${encodeURIComponent(C.id)}">Calibrar</a><a href="informe.html?id=${encodeURIComponent(C.id)}">Informe</a>`;
-  C.data = await api(`data/${encodeURIComponent(C.id)}.json`);
+  matchNav(C.id, "calibrar");
+  // si el campo no se reconoció nunca, el partido aún no tiene datos: basta con el vídeo y sus medidas
+  C.data = C.match.status === "error" || C.match.needs_calibration
+    ? await api(`/api/matches/${encodeURIComponent(C.id)}/medidas`) : await api(`data/${encodeURIComponent(C.id)}.json`);
   const lm = C.data.meta.landmarks || await api("assets/landmarks.json");   // puntos con las medidas de este campo
   C.landmarks = lm.points;
   C.lines = (lm.lines || []).map((l) => ({ ...l, line: true, x: l.axis === "x" ? l.value : NaN, y: l.axis === "y" ? l.value : NaN }));
@@ -273,7 +428,11 @@ async function poll() {
   setPitchProfile(C.data.meta.profile);
   $("slider").max = C.n - 1;
   for (const a of C.match.calibration?.anchors || []) C.anchors.set(a.frame, a.points.filter((p) => lmOf(p.id)));
-  const mode = C.match.calibration?.camera || ((C.match.calibration?.anchors || []).length > 1 ? "moving" : "fixed");
+  C.guia = await api(`/api/matches/${encodeURIComponent(C.id)}/guia`).catch(() => null);
+  if (C.guia?.fija) { $("bgWrap").hidden = false; bgLayer.src = C.guia.fondo; }
+  // sin calibración guardada, el modo sale de mirar el vídeo: si la mediana sale borrosa, la cámara se mueve
+  const guessed = C.guia ? (C.guia.fija ? "fixed" : "moving") : ((C.match.calibration?.anchors || []).length > 1 ? "moving" : "fixed");
+  const mode = C.match.calibration?.camera || guessed;
   for (const r of document.querySelectorAll('input[name="camMode"]')) {
     r.checked = r.value === mode;
     r.addEventListener("change", () => { C.dirty = true; });
@@ -281,14 +440,16 @@ async function poll() {
   video.src = `data/${encodeURIComponent(C.id)}.mp4`;
   await new Promise((res) => video.addEventListener("loadeddata", res, { once: true }));
   // calibración guiada: si el control de calidad marcó fotogramas malos, se proponen para marcar puntos
-  const todo = (new URLSearchParams(location.search).get("frames") || "").split(",").map(Number).filter((f) => f >= 0 && f < C.n);
+  const todo = (new URLSearchParams(location.search).get("frames") || "").split(",").filter((t) => t.trim() !== "").map(Number).filter((f) => f >= 0 && f < C.n);
   if (todo.length) {
     $("todoFrames").hidden = false;
     const draw = () => ($("todoList").innerHTML = todo.map((f) => `<button data-frame="${f}" class="${f === C.frame ? "cur" : ""}">${mmss(f / C.fps)}<em>${ptsOf(f).length >= 4 ? "✓ hecho" : `${ptsOf(f).length} pts`}</em></button>`).join(""));
     $("todoList").addEventListener("click", (e) => { const b = e.target.closest("[data-frame]"); if (b) { goto(+b.dataset.frame); draw(); } });
     C.onRender = draw; draw();
   }
-  const first = todo[0] ?? [...C.anchors.keys()].sort((a, b) => a - b)[0];
+  C.best = (await api(`/api/matches/${encodeURIComponent(C.id)}/guia?mejores=1`).catch(() => ({ mejores: [] }))).mejores || [];
+  const first = todo[0] ?? [...C.anchors.keys()].sort((a, b) => a - b)[0] ?? C.best[0];
   goto(first ?? 0);
+  drawPreview().catch(() => {});
   if (C.match.status === "processing" && ["calibrate", "recompute"].includes(C.match.stage)) { $("applyBtn").disabled = true; poll(); }
-})();
+})().catch((e) => noAbre(e));                               // nunca una página a medias sin explicación

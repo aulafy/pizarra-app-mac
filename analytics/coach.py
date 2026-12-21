@@ -15,7 +15,8 @@ def enrich(out: Path, tracks: pd.DataFrame, ball: pd.DataFrame, possession: pd.D
            moments: list, thresholds: dict, meta: dict, pitch) -> dict:
     """Escribe roles.json, roles_frames.csv, team_style.json y actualiza moments.json y events.csv.
     Devuelve lo que se añade al resumen."""
-    from . import roles as roles_mod, teamstats
+    from . import partes, roles as roles_mod, teamstats
+    partes.poner(meta)
     fps = meta["fps"]
     try:
         rl = roles_mod.detect(tracks, possession, fps, pitch)
@@ -23,6 +24,8 @@ def enrich(out: Path, tracks: pd.DataFrame, ball: pd.DataFrame, possession: pd.D
         rl = {"error": str(e)[:200]}
     assign = rl.pop("_assign", []) if isinstance(rl, dict) else []
     halftime = rl.pop("_halftime_frame", None) if isinstance(rl, dict) else None
+    if partes.cambio() is not None:                        # lo dicen los vídeos, aunque no se hayan podido sacar los puestos
+        halftime = partes.cambio()
     if isinstance(rl, dict):
         rl["halftime_frame"] = halftime                    # cambio de campo de los equipos (descanso), si se vio
     # nombres de los puestos con la alineación del grafismo de la retransmisión (si se leyó y se sabe qué equipo es cuál)

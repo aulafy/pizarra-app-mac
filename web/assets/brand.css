@@ -2,6 +2,7 @@
 
 
 :root {
+  color-scheme: dark;                             /* desplegables, casillas y barras del navegador, también oscuros */
   --bg: #0a0f0d;
   --card: #111815;
   --card-2: #16201b;
@@ -44,11 +45,13 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .topbar { display: flex; align-items: center; gap: 16px; padding: 0 24px; height: 60px;
   border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20;
   background: rgba(10, 15, 13, .88); backdrop-filter: blur(10px); }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; letter-spacing: -.01em; font-size: 16px; }
+.brand { flex: none; display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; letter-spacing: -.01em; font-size: 16px; }
 .brand img { width: 28px; height: 28px; display: block; }
-.brand small { font-weight: 500; color: var(--muted); font-size: 12px; margin-left: 2px; }
+.brand small { white-space: nowrap; font-weight: 500; color: var(--muted); font-size: 12px; margin-left: 2px; }
 .crumbs { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; min-width: 0; }
-.crumbs a { text-decoration: none; }
+.crumbs a { text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.crumbs .here { min-width: 3ch; flex: 0 1 auto; }
+.crumbs a:first-of-type { flex-shrink: 0; }     /* «Partidos» entero; se acortan los nombres de los equipos */
 .crumbs a:hover { color: var(--text); }
 .crumbs .sep { color: var(--faint); }
 .crumbs .here { color: var(--text); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -129,7 +132,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
   .topbar { height: auto; min-height: 56px; flex-wrap: wrap; padding-top: 8px; padding-bottom: 8px; }
   .nav-links { display: flex; width: 100%; overflow-x: auto; }
   .nav-links a { white-space: nowrap; }
-  .crumbs { flex: 1 1 120px; }
+  /* dos filas: marca, partido, idioma y guía; debajo, el menú */
+  .topbar .spacer { display: none; } .topbar .crumbs { flex: 1 1 0; } .topbar .lang-switch { order: 1; margin-left: auto; } .topbar .tour-help { order: 2; } .topbar .nav-links { order: 3; flex-basis: 100%; }
   .modal-body, .modal-head, .modal-foot { padding-left: 16px; padding-right: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
@@ -140,3 +144,13 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .beta-tag{display:inline-block;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;
   padding:1px 5px;border-radius:6px;border:1px solid #eab308;color:#eab308;vertical-align:middle;cursor:help;line-height:1.4}
 @media print{.beta-tag{color:#8a6d00;border-color:#8a6d00}}
+
+
+/* Lo lee un lector de pantalla y se puede alcanzar con el teclado, pero no se ve */
+.solo-lector { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.con-foco:focus-visible, .drop:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* dedo: ningún enlace suelto baja de 24 px de alto */
+@media (pointer: coarse), (max-width: 500px) { .crumbs a { padding-block: 4px; } .library-footer a, .library-footer .link, .calib-warn a { display: inline-flex; align-items: center; min-height: 24px; } .review-card .x { min-width: 28px; min-height: 28px; } input[type=range] { min-height: 24px; } }
+[data-pulsa]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.report .beta-tag { color: #8a6d00; border-color: #8a6d00; }
+@media (max-width: 1180px) { .brand small { display: none; } .nav-links a { white-space: nowrap; padding-inline: 9px; } .nav-links { gap: 2px; } }

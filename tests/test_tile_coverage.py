@@ -26,9 +26,10 @@ class TileCoverage(unittest.TestCase):
         frame = np.zeros((1920, 1600, 3), np.uint8)
         frame[-1, -1, 0] = 255
         seen = []
-        def detector(view, **kwargs):
-            seen.append(view)
-            return [object()]
+        def detector(view, **kwargs):                # acepta una tesela o la lista entera (lote)
+            views = view if isinstance(view, list) else [view]
+            seen.extend(views)
+            return [object() for _ in views]
         empty = pipeline.sv.Detections.empty()
         settings = SimpleNamespace(tiles='on', imgsz=1024, det_conf=.1, multiscale=False)
         with patch.object(pipeline.sv.Detections, 'from_ultralytics', return_value=empty):

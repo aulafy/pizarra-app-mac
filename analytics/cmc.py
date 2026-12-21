@@ -31,6 +31,18 @@ class CameraMotion:
 
     def update(self, frame: np.ndarray, boxes: np.ndarray | None = None) -> tuple[np.ndarray, bool, int]:
         """(M, fiable, puntos). boxes: cajas de personas de ESTE fotograma (se tapan en el siguiente)."""
+        M, good, ni, gray = self.flow(frame)
+        self.commit(gray, boxes)
+        return M, good, ni
+
+    def commit(self, gray: np.ndarray, boxes: np.ndarray | None = None) -> None:
+        """Guarda el fotograma y sus cajas para el siguiente flow(). Separado para calcular flow() en otro hilo
+        mientras se detecta (solo necesita las cajas del fotograma ANTERIOR)."""
+        self.prev = gray
+        self.prev_boxes = np.zeros((0, 4)) if boxes is None else np.asarray(boxes, float).reshape(-1, 4)
+
+    def flow(self, frame: np.ndarray) -> tuple[np.ndarray, bool, int, np.ndarray]:
+        """(M, fiable, puntos, gris) sin cambiar el estado."""
         gray = cv2.cvtColor(cv2.resize(frame, (FLOW_W, self.fh)), cv2.COLOR_BGR2GRAY)
         M, good, ni = np.eye(3), False, 0
         if self.prev is not None:
@@ -48,9 +60,7 @@ class CameraMotion:
                     Hs, msk = cv2.findHomography(p0[sel], p1[sel], cv2.RANSAC, 1.0)
                     if Hs is not None and msk.sum() >= MIN_INLIERS:
                         M, good, ni = self.Si @ Hs @ self.S, True, int(msk.sum())
-        self.prev = gray
-        self.prev_boxes = np.zeros((0, 4)) if boxes is None else np.asarray(boxes, float).reshape(-1, 4)
-        return M, good, ni
+        return M, good, ni, gray
 
 
 def _jacobian(M: np.ndarray, x: float, y: float) -> tuple[np.ndarray, np.ndarray]:

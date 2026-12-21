@@ -1,0 +1,45 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pizarra · Revisión de candidatos</title>
+<style>
+body{background:#101918;color:#eff8f5;font:16px/1.45 system-ui;width:min(94vw,1150px);margin:3vh auto}
+nav,section{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+button,select{font:inherit;background:#243c37;border:none;color:white;padding:10px;border-radius:8px;cursor:pointer}
+button[aria-pressed=true],#save{background:#76e4be;color:#10221b}button:disabled{opacity:.4}
+img{width:100%;border-radius:8px}header{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;color:#76e4be}small{color:#bed1cf}details img{max-height:55vh;object-fit:contain}
+</style>
+<h1>¿Es el balón en juego?</h1>
+<p>El candidato está en el centro del recorte central. Revisa su movimiento y comprueba la jugada completa antes de decidir. Esta revisión dirigida se guarda aparte de la evaluación a ciegas.</p>
+<nav><button id="back">Anterior</button><button id="next">Siguiente</button><button id="pending">Ir a pendiente</button><strong id="counter"></strong></nav>
+<header><span>4 fotogramas antes</span><span>Candidato</span><span>4 fotogramas después</span></header>
+<img id="strip" alt="Secuencia de tres fotogramas">
+<section id="choices"><button>Pendiente</button><button>Balón en juego</button><button>Otro balón</button><button>Bota o jugador</button><button>Fondo o línea</button><button>Dudoso</button></section>
+<details><summary>Ver fotograma completo</summary><img id="frame" alt="Contexto del partido"></details>
+<nav><button id="save">Exportar revisión CSV</button><small id="status"></small></nav>
+<script>
+const data=/*DATA*/, el=id=>document.getElementById(id), buttons=[...el("choices").children];
+let index=0, marks={};
+const key="pizarra.rescates.v1";
+try{marks=JSON.parse(localStorage.getItem(key))||{}}catch{}
+const id=s=>s.id+"@"+s.rescate.map(Math.round).join("_");
+function show(i){
+ index=i;
+ const s=data[i], reviewed=data.filter(r=>marks[id(r)]).length;
+ el("counter").textContent=(i+1)+"/"+data.length+" · "+s.partido.slice(-4)+" · "+s.segundos+" s · "+reviewed+" revisados";
+ el("strip").src=s.id+".jpg";el("frame").src="../frames/"+s.id+".jpg";
+ el("back").disabled=!i;el("next").disabled=i===data.length-1;el("pending").disabled=reviewed===data.length;
+ buttons.forEach((b,j)=>b.setAttribute("aria-pressed",(marks[id(s)]||0)===j));
+}
+buttons.forEach((b,j)=>b.onclick=()=>{
+ marks[id(data[index])]=j;
+ try{localStorage.setItem(key,JSON.stringify(marks));el("status").textContent="Guardado en este navegador"}
+ catch{el("status").textContent="Exporta antes de cerrar para conservar tus marcas"}
+ show(index);
+});
+el("back").onclick=()=>show(index-1);el("next").onclick=()=>show(index+1);
+el("pending").onclick=()=>{for(let k=1;k<=data.length;k++){const i=(index+k)%data.length;if(!marks[id(data[i])])return show(i)}};
+el("save").onclick=()=>{
+ const rows=["id,x,y,revision",...data.map(s=>[s.id,...s.rescate,buttons[marks[id(s)]||0].textContent].join(","))];
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.join("\r\n")],{type:"text/csv"}));a.download="revision-candidatos.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+if(data.length)show(0);else document.body.textContent="Sin candidatos adicionales";
+</script></html>

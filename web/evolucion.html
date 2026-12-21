@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pizarra · Cuaderno técnico</title>
+<script src="assets/edition.js"></script>
+<script src="assets/i18n-en.js"></script>
+<script src="assets/i18n-en-extra.js"></script>
+<script src="assets/i18n.js"></script>
+<link rel="icon" href="assets/logo.svg">
+<link rel="stylesheet" href="assets/brand.css">
+<link rel="stylesheet" href="assets/evolucion.css">
+</head><body>
+<header class="topbar screen"></header>
+<main id="coach">
+<div class="bar screen">
+  <label>Partido<select id="game"></select></label>
+  <label>Equipo<select id="side"></select></label>
+  <label>Informe de<select id="person"></select></label>
+  <button class="btn primary" id="print">Imprimir / PDF</button>
+</div>
+<p id="message" role="status">Abriendo la biblioteca…</p>
+<div id="content" hidden>
+<div class="screen" id="warning" role="alert"></div>
+<section class="head"><div><div class="over" id="kind"></div><h1 id="heading"></h1><p id="subtitle"></p></div>
+<button class="btn screen" id="link">Vincular al histórico</button></section>
+<div id="metrics"></div>
+<section class="panel" id="timeline">
+<div class="line"><h2>Lectura por tramos</h2><button class="btn screen" id="all">Todo el vídeo</button></div>
+<div class="legend"><span>Equipo</span><span>Rival</span><span>Sin asignar</span></div>
+<div id="bins"></div><p id="quality"></p>
+</section>
+<div class="grid" id="detail">
+<section class="panel" id="block"><h2>Organización del equipo</h2><div id="phase"></div><p>Medias del bloque visible cuando se asigna la posesión. Se exigen 10 s con datos por fase. La cámara puede dejar jugadores fuera.</p></section>
+<section class="panel" id="ledger"><h2>Balance de acciones</h2><div id="counts"></div></section>
+</div>
+<div class="grid">
+<section class="panel screen">
+<div class="line"><h2>Revisión en vídeo</h2><button id="mark" class="btn">+ Marcar jugada</button></div>
+<video id="film" playsinline controls muted preload="metadata"></video>
+<div class="line"><b id="clip"></b><button id="repeat" class="btn">Repetir</button></div>
+<div id="judge">
+<div class="line"><label>Jugador implicado<select id="actor"></select></label><button class="btn" id="addPlayer">+ Jugador</button></div>
+<label>Comentario para el equipo o el jugador<input id="remark" maxlength="220" placeholder="Qué hizo bien o qué alternativa tenía"></label>
+<div class="row"><button id="yes" class="btn primary">Confirmar</button><button id="no" class="btn">Descartar</button><button id="reset" class="btn">Dejar pendiente</button></div>
+</div>
+</section>
+<section class="panel plays">
+<div class="line"><h2>Jugadas <span id="amount"></span></h2>
+<select id="filter" class="screen" aria-label="Filtrar jugadas"><option value="">Todas</option><option value="open">Pendientes</option><option value="yes">Confirmadas</option><option value="no">Descartadas</option><option value="pass">Pases</option><option value="turnover">Pérdidas</option><option value="recovery">Recuperaciones</option><option value="shot">Tiros</option></select></div>
+<div id="plays"></div><p class="screen" id="reviewNote"></p>
+</section></div>
+<section class="panel">
+<div class="line"><h2>Plan de entrenamiento</h2><span id="planState" class="screen"></span></div>
+<div id="suggestion" hidden><b id="question"></b><p id="reason"></p>
+<button class="btn screen" id="exercise">Usar esta propuesta</button></div><div id="prompt"></div>
+<div class="plan">
+<label>Qué mantener<textarea id="good" rows="2" maxlength="270" placeholder="Una acción que repetir"></textarea></label>
+<label>Qué entrenar<textarea id="task" rows="2" maxlength="270" placeholder="Ejercicio y consigna"></textarea></label>
+<label>Cómo comprobarlo<textarea id="target" rows="2" maxlength="270" placeholder="Objetivo observable para el próximo partido"></textarea></label>
+</div><div id="printPlan" class="paper"></div>
+</section>
+<section class="panel">
+<div class="line"><h2>Evolución histórica</h2><span id="groupName"></span></div>
+<p id="trend"></p>
+<label id="checkGoal" hidden>Resultado del objetivo anterior
+<select id="assessment"><option value="">Sin evaluar</option><option value="Conseguido">Conseguido</option><option value="En progreso">En progreso</option><option value="Por trabajar">Por trabajar</option><option value="Sin evidencia suficiente">Sin evidencia suficiente</option></select></label>
+<div id="history"></div><button class="btn screen" id="csv">Exportar histórico CSV</button>
+</section>
+<footer>Las posiciones, la posesión y las propuestas automáticas son estimaciones. Los recuentos confirmados incluyen solo acciones revisadas o marcadas por el entrenador. <span class="screen">Las revisiones, las fichas y los planes se guardan con los partidos, en este Mac. </span></footer>
+</div>
+<dialog id="settings"><form id="setup">
+<h2>Vincular al histórico</h2>
+<p>Usa el mismo nombre de plantilla solo si es el mismo equipo y categoría. Elige el lado correcto aunque haya cambiado de equipación.</p>
+<label>Plantilla<input id="squad" list="squads" maxlength="65" placeholder="Ej. Juvenil A · 2026/27"></label><datalist id="squads"></datalist>
+<label>Fecha del partido<input id="day" type="date"></label>
+<p>Si dejas la plantilla vacía, el partido quedará fuera de la comparación. Las fichas se conservan en su plantilla original.</p>
+<div class="row"><button class="btn primary">Guardar</button><button class="btn" type="button" id="cancel">Cancelar</button></div>
+</form></dialog>
+<dialog id="manual"><form id="newAction"><h2>Marcar en el vídeo</h2>
+<label>Acción<select id="actionType"></select></label>
+<label>Instante del vídeo<input id="stamp" required pattern="[0-9]+:[0-5][0-9]" placeholder="mm:ss"></label>
+<p>Se añadirá como pendiente. Asigna un jugador y confirma la acción tras verla.</p>
+<div class="row"><button class="btn primary">Añadir</button><button type="button" class="btn" id="cancelAction">Cancelar</button></div>
+</form></dialog>
+</main>
+<script src="assets/common.js"></script>
+<script src="assets/notas.js"></script>
+<script src="assets/coach.js"></script>
+<script src="assets/evolucion.js"></script>
+<script src="assets/tour.js"></script>
+</body></html>

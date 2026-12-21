@@ -39,11 +39,16 @@ def ocr(img: np.ndarray) -> list[tuple[str, float, tuple[int, int, int, int]]]:
     Vision, NSData = _vision()
     ok, buf = cv2.imencode(".png", img)
     data = NSData.dataWithBytes_length_(buf.tobytes(), len(buf))
-    req = Vision.VNRecognizeTextRequest.alloc().init()
-    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
-    req.setUsesLanguageCorrection_(False)
-    h = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
-    h.performRequests_error_([req], None)
+    # «Accurate» falla en macOS 27 (error e5rt del motor neuronal) y antes se ignoraba el error: sin textos.
+    # Si falla, se repite con «Fast».
+    for nivel in (Vision.VNRequestTextRecognitionLevelAccurate, Vision.VNRequestTextRecognitionLevelFast):
+        req = Vision.VNRecognizeTextRequest.alloc().init()
+        req.setRecognitionLevel_(nivel)
+        req.setUsesLanguageCorrection_(False)
+        h = Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None)
+        ok_req, _err = h.performRequests_error_([req], None)
+        if ok_req:
+            break
     H, W = img.shape[:2]
     out = []
     for r in req.results() or []:
@@ -155,7 +160,10 @@ def _parse_score(texts: list[str]) -> tuple[int, int] | None:
     como cero en textos cortos (en un anuncio, "OVER" no es un 0)."""
     digits = ""
     for t in texts:
-        t = t.strip().upper()
+        t = t.strip()
+        if len(t) <= 3:                                          # el modo «Fast» lee el 1 como «i», «l» o «|»
+            t = t.replace("i", "1").replace("l", "1").replace("|", "1").replace("I", "1")
+        t = t.upper()
         if len(t) <= 3:
             t = t.replace("O", "0")
         digits += "".join(ch for ch in t if ch.isdigit())

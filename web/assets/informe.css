@@ -5,7 +5,7 @@
 .seg-btn i { width: 8px; height: 8px; border-radius: 2px; }
 .seg-btn.active { background: var(--card-3); color: var(--text); }
 
-.report { --ink: #13201a; --ink-2: #4b5d55; --ink-3: #82938b; --paper: #ffffff; --rule: #e3e9e6; --tint: #f4f7f5;
+.report { color-scheme: light; --ink: #13201a; --ink-2: #4b5d55; --ink-3: #5f7068; --paper: #ffffff; --rule: #e3e9e6; --tint: #f4f7f5;
   max-width: 920px; margin: 16px auto 64px; padding: 0 24px; display: grid; gap: 16px; color: var(--ink); }
 .sheet { min-width: 0; }
 .table-wrap { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
@@ -32,7 +32,7 @@
 .kpi { background: var(--paper); padding: 14px 16px; }
 .kpi .l { font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .06em; }
 .kpi .v { font: 700 20px var(--mono); margin-top: 4px; letter-spacing: -.02em; }
-.kpi .v small { font-size: 12px; color: var(--ink-3); font-weight: 500; }
+.report .kpi .v small { font-size: 12px; color: var(--ink-3); font-weight: 500; opacity: 1; }
 .kpi .vs { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
 
 .compare { display: grid; grid-template-columns: 80px 1fr 140px 1fr 80px; gap: 9px 12px; align-items: center; font: 500 13px var(--mono); }
@@ -72,6 +72,7 @@
 .ptable td.best { font-weight: 700; color: #2f7d16; }
 .ptable td .sub { color: var(--ink-3); font-size: 11px; margin-left: 6px; font-family: var(--mono); }
 .ptable tr.gk td:first-child::after { content: "portero"; margin-left: 6px; font-size: 10px; color: var(--ink-3); border: 1px solid var(--rule); border-radius: 4px; padding: 0 5px; }
+html[lang="en"] .ptable tr.gk td:first-child::after { content: "goalkeeper"; }
 
 .events { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 20px; font-size: 12.5px; }
 .ev { display: flex; gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px dashed var(--rule); }
@@ -121,3 +122,22 @@
 .r-form { font-size: 20px; margin: 0 0 4px; }
 .r-form b { font-variant-numeric: tabular-nums; }
 .r-form .sub { font-size: 12px; color: var(--ink-3); margin-left: 8px; }
+
+/* Para el primer entrenador (lo escribe el analista) */
+.ej-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 8px; }
+.ej-col h3 { margin: 4px 0 6px; }
+.ej-col textarea { width: 100%; height: auto; min-height: 52px; padding: 6px 8px; margin-bottom: 6px; resize: vertical; font: inherit;
+  background: #fff; color: #17211c; caret-color: #17211c; border: 1px solid #c9d4ce; }   /* la hoja del informe es siempre papel blanco */
+.ej-col textarea::placeholder { color: #7a8a82; }
+.ej-col .ej-print { display: none; margin: 0 0 6px; }
+.ej-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 8px; padding: 4px 0; border-bottom: 1px solid #e3e9e6; }
+.ej-row .t { font-variant-numeric: tabular-nums; }
+.ej-solo { display: inline-flex; gap: 6px; align-items: center; margin-top: 10px; }
+@media (max-width: 720px) { .ej-grid { grid-template-columns: 1fr; } }
+@media print {
+  .ej-col textarea { display: none; }
+  .ej-col .ej-print { display: block; }
+  .ej-col:not(:has(.ej-print:not(:empty))) { display: none; }
+  .ej-grid:not(:has(.ej-print:not(:empty))) { display: none; }
+  body.breve .report > .sheet:not(:first-of-type):not(#ejSheet) { display: none !important; }
+}

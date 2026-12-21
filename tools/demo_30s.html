@@ -1,0 +1,11 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pizarra · 30 segundos de fútbol regional</title>
+<style>body{margin:2vh auto;width:min(96vw,1420px);background:#08141c;color:#e9f2f6;font:16px/1.5 system-ui}video{width:100%;max-height:77vh;display:block}button,a{display:inline-block;font:inherit;padding:9px 14px;border:none;border-radius:8px;background:#183440;color:white;cursor:pointer;text-decoration:none}button:first-child{background:#69efbd;color:#08141c}nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}p{color:#b4cad3;margin:8px 0}</style>
+<video playsinline controls muted autoplay poster="vista.jpg" src="pizarra-30s.mp4"></video>
+<nav><button data-t="0">Desde el inicio</button><button data-t="3.6">Revisar cruce</button>{{pendientes}}<button id="rate">Cámara lenta ×0,5</button><a href="pizarra-30s.mp4" download>Descargar MP4</a></nav>
+<p>01:18–01:48 del vídeo original · {{eventos}}. La posesión se reparte sobre {{tiempo}} s asignados. Los aros muestran la equipación estimada. El gris indica duda. Las estadísticas proceden del seguimiento original y requieren revisión.</p>
+<script>
+const v=document.querySelector("video");
+document.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{v.currentTime=+b.dataset.t;v.play()});
+document.querySelector("#rate").onclick=function(){v.playbackRate=v.playbackRate===1?.5:1;this.textContent=v.playbackRate===1?"Cámara lenta ×0,5":"Velocidad normal ×1";v.play()};
+</script></html>

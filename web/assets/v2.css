@@ -1,0 +1,102 @@
+/* ===== Aspecto v2 (2026-12-05): más aire, más contraste, tarjetas suaves, cifras en sans tabular ===== */
+:root {
+  --bg: #090c10;
+  --card: #10151b;
+  --card-2: #151c23;
+  --card-3: #1b242d;
+  --line: #1f2a33;
+  --line-2: #2a3742;
+  --text: #f3f6f8;
+  --muted: #b3c0c9;
+  --faint: #8796a1;
+  --accent: #a3ec74;
+  --accent-ink: #0b1606;
+  --accent-soft: rgba(163, 236, 116, .13);
+  --radius: 14px;
+  --radius-sm: 9px;
+  --shadow: 0 1px 0 rgba(255,255,255,.03) inset, 0 8px 24px rgba(0,0,0,.28);
+  --sans: "Inter", -apple-system, "SF Pro Text", system-ui, sans-serif;
+}
+html, body { font-size: 14.5px; letter-spacing: -.003em;
+  background: radial-gradient(1200px 600px at 10% -10%, rgba(163,236,116,.06), transparent 60%), var(--bg) fixed; }
+.topbar { height: 64px; background: rgba(9,12,16,.82); backdrop-filter: saturate(1.4) blur(14px); border-bottom-color: rgba(255,255,255,.06); }
+.brand { font-size: 17px; }
+.nav-links a { border-radius: 999px; padding: 8px 14px; font-size: 13.5px; }
+.nav-links a.active { background: var(--accent-soft); color: var(--accent); }
+.card { background: linear-gradient(180deg, rgba(255,255,255,.025), transparent 120px), var(--card);
+  border-color: rgba(255,255,255,.06); border-radius: var(--radius); box-shadow: var(--shadow); }
+.btn { border-radius: 999px; height: 36px; padding: 0 16px; font-size: 13.5px; }
+.btn.sm { height: 30px; padding: 0 12px; }
+.btn.primary { box-shadow: 0 6px 18px rgba(163,236,116,.18); }
+.icon-btn { border-radius: 999px; }
+.input, .select { border-radius: var(--radius-sm); height: 40px; background: var(--card); }
+.badge { height: 24px; padding: 0 10px; }
+.modal { border-radius: 18px; }
+h1 { letter-spacing: -.025em; }
+
+/* Página del partido */
+.mh-team .tn { font-size: 22px; letter-spacing: -.02em; }
+.mh-team .crest { width: 44px; height: 44px; border-radius: 12px; }
+.mh-score .big { font: 750 30px var(--sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.stat .l { font-size: 11px; text-transform: none; letter-spacing: .01em; }
+.stat .v { font: 650 20px var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.tabs { gap: 2px; padding: 0 4px; -webkit-mask-image: linear-gradient(90deg, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, #000 92%, transparent); }
+.tab { font-size: 13.5px; padding: 12px 12px; border-bottom-width: 2px; }
+.tab:hover { color: var(--text); }
+/* comparación de equipos: la etiqueta ya no pisa las barras */
+.compare { grid-template-columns: 56px minmax(40px,1fr) minmax(128px, 172px) minmax(40px,1fr) 56px; gap: 9px 12px;
+  font-family: var(--sans); font-size: 13px; font-variant-numeric: tabular-nums; }
+.compare .name { white-space: normal; line-height: 1.25; font-size: 12.5px; overflow-wrap: anywhere; }
+.compare .va, .compare .vb { font-weight: 600; }
+.bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.06); }
+.bar > i { border-radius: 999px; }
+.poss-bar { height: 28px; border-radius: 999px; }
+.poss-bar > div { font: 650 12px var(--sans); padding: 0 12px; }
+.table { font-size: 13px; }
+.table td { font-family: var(--sans); font-variant-numeric: tabular-nums; border-bottom-color: rgba(255,255,255,.05); }
+.moments { border-radius: var(--radius-sm); border-color: rgba(255,255,255,.06); }
+.moment .t { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.player-card .empty { min-height: 0; padding: 22px 20px; display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.player-card .empty::before { content: ""; flex: none; width: 34px; height: 34px; border-radius: 50%;
+  background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3ec74' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6'/%3E%3C/svg%3E") center/18px no-repeat; }
+@media print { html, body { background: #fff !important; } .card { background: #fff; box-shadow: none; } }
+/* fila 2: las estadísticas (largas) bajo el vídeo, columna ancha; la ficha del jugador bajo el minimapa */
+@media (min-width: 1280px) {
+  /* sin filas fijas: los avisos (los que haya) van antes que el vídeo, no debajo de las estadísticas */
+  .calib-warn, .review-card { grid-column: 1 / -1; order: -1; margin-bottom: 0; }
+  .video-card, .pitch-card { grid-row: auto; order: 0; }
+  .tabs-card { grid-column: 1; grid-row: auto; order: 1; }
+  .player-card { grid-column: 2; grid-row: auto; order: 2; align-self: start; }
+  .resumen-card { grid-column: 1 / -1; order: 3; }
+}
+@media (max-width: 640px) {
+  .compare { grid-template-columns: 58px minmax(0, 1fr) minmax(0, 104px) minmax(0, 1fr) 58px; gap: 7px 8px; }
+  .compare .name { white-space: normal; }
+  .mh-teams { grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .mh-score { grid-column: 1 / -1; grid-row: 1; }
+  .mh-score .big { font-size: 26px; }
+  .mh-team .tn { font-size: 16px; white-space: normal; line-height: 1.2; }
+  .mh-team .crest { width: 36px; height: 36px; border-radius: 10px; }
+  .topbar { height: auto; min-height: 56px; }         /* la cabecera ocupa dos filas: que empuje, no que tape */
+}
+
+/* Informe: cifras en sans con dígitos alineados (la hoja blanca se queda, sirve para imprimir) */
+.r-vs .big, .kpi .v, .hl .v, .mom-sum .n { font-family: var(--sans); font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.r-vs .big { font-size: 34px; font-weight: 750; }
+.kpi .v { font-size: 24px; font-weight: 700; }
+.kpi .v small { font-size: 13px; font-weight: 500; margin-left: 3px; opacity: .6; }
+.compare, .ptable td, .ptable td .sub, .mom-row .t, .ev .t { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.compare .name { line-height: 1.25; }
+
+/* Calibrar */
+.steps div { border-radius: var(--radius); border-color: rgba(255,255,255,.06); background: var(--card); line-height: 1.45; }
+.steps b { border-radius: 999px; }
+
+/* fondo continuo aunque la página sea corta */
+html { min-height: 100%; background: radial-gradient(1200px 600px at 10% -10%, rgba(163,236,116,.06), transparent 60%) fixed, var(--bg); }
+body { background: transparent; }
+/* Equipos: número y equipo separados */
+.card2 > .pie { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; }
+/* En directo: sin icono de imagen rota antes del primer fotograma */
+.frame img:not([src]) { visibility: hidden; }

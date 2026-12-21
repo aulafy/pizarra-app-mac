@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pizarra · Seguimiento por pose</title>
+<style>
+*{box-sizing:border-box}body{max-width:1280px;margin:0 auto;background:#07151b;color:#f2f7f6;font:16px/1.45 system-ui;padding:1.5vh 2vw}
+header,nav,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:12px}strong{color:#7aefc5;letter-spacing:2px}
+small,p{color:#abc3ca}main{position:relative;margin:auto;max-width:min(100%,122vh);aspect-ratio:16/9}
+video,canvas{position:absolute;width:100%;height:100%;inset:0}canvas{cursor:crosshair}
+button,a{border:0;color:white;background:#19343f;padding:9px 14px;font:inherit;border-radius:8px;cursor:pointer;text-decoration:none}
+button:hover,a:hover{background:#275465}button[aria-pressed=true],#play{background:#7aefc5;color:#092128}
+nav,footer{margin-top:12px}input{flex:1;accent-color:#7aefc5;min-width:120px}output{font-variant-numeric:tabular-nums}
+#info{background:#102932;border-left:3px solid #7aefc5;padding:10px 15px;margin-top:12px}
+</style>
+<header><div><strong>PIZARRA</strong>　 Seguimiento por pose</div><small>● Blanco　<span style="color:#ffda3d">● Amarillo</span>　<span style="color:#7eeae7">● Árbitro</span>　● Sin clasificar</small></header>
+<main><video src="original.mp4" playsinline muted preload="auto"></video><canvas></canvas></main>
+<nav><button id="play">Reproducir</button><button id="prev" aria-label="Fotograma anterior">−1</button><button id="next" aria-label="Fotograma siguiente">+1</button>
+<input id="time" type="range" min="0" step="1" value="0" aria-label="Fotograma"><output></output>
+<button id="slow" aria-pressed="false">×0,5</button><button id="rings" aria-pressed="true">Aros</button></nav>
+<div id="info"></div>
+<footer><button id="back">Inicio de la pista</button><button id="clear">Ver todos</button><a href="seguimiento.mp4">MP4 con aros</a></footer>
+<p>Pulsa un aro para seguir una trayectoria. La selección termina cuando se pierde la pista. Los números de pista son locales a este vídeo y no indican dorsales. El equipo se estima por la ropa.</p>
+<script>
+const meta=__META__, data=__DATA__;
+const $=q=>document.querySelector(q), v=$("video"), c=$("canvas"), ctx=c.getContext("2d"), time=$("#time");
+c.width=meta.width;c.height=meta.height;time.max=meta.stop-meta.first-1;
+const colors={A:"#fff",B:"#ffda26",R:"#59e7e4","?":"#b3babc"};
+const names={A:"Blanco",B:"Amarillo",R:"Árbitro","?":"Sin clasificar"};
+let f=0,selected=null,show=true;
+const rows=()=>data[meta.first+f]||[];
+const seconds=i=>(i/meta.fps).toFixed(2).replace(".",",")+" s";
+const starts=new Map();
+for(const [g,row] of Object.entries(data)) for(const p of row) if(!starts.has(p.track))starts.set(p.track,+g-meta.first);
+function draw(){
+ ctx.clearRect(0,0,c.width,c.height);
+ const found=rows().find(p=>p.track===selected);
+ for(const p of rows()){
+  if(!show) break;
+  const active=p===found;
+  ctx.globalAlpha=selected===null || active ? 1 : .24;
+  ctx.beginPath();ctx.ellipse(p.x,p.y+3,active?26:18,active?10:6,0,0,2*Math.PI);
+  ctx.strokeStyle="#09151c";ctx.lineWidth=active?10:6;ctx.stroke();
+  ctx.strokeStyle=active?"#6bf9bc":colors[p.team];ctx.lineWidth=active?6:3;ctx.stroke();
+ }
+ time.value=f;$("output").textContent=seconds(f);
+ $("#back").disabled=selected===null;
+ $("#info").textContent=selected===null ? rows().length+" personas en seguimiento · Pulsa sobre los pies de un jugador" :
+ "Pista "+selected+" · "+(found?names[found.team]+" · "+(found.observed?"Pose detectada":"Posición interpolada"):"Sin continuidad en este fotograma");
+}
+function sync(t){f=Math.max(0,Math.min(+time.max,Math.round(t*meta.fps)));draw()}
+function seek(i){v.pause();f=Math.max(0,Math.min(+time.max,i));v.currentTime=(f+.1)/meta.fps;draw()}
+function play(){if(v.paused)v.play();else v.pause()}
+v.onplay=()=>$("#play").textContent="Pausa";v.onpause=()=>$("#play").textContent="Reproducir";
+$("#play").onclick=play;$("#prev").onclick=()=>seek(f-1);$("#next").onclick=()=>seek(f+1);
+time.oninput=()=>seek(+time.value);
+$("#slow").onclick=()=>{v.playbackRate=v.playbackRate===1?.5:1;$("#slow").setAttribute("aria-pressed",v.playbackRate===.5)};
+$("#rings").onclick=()=>{show=!show;$("#rings").setAttribute("aria-pressed",show);draw()};
+$("#clear").onclick=()=>{selected=null;draw()};
+$("#back").onclick=()=>{if(selected!==null)seek(starts.get(selected))};
+c.onclick=e=>{
+ const b=c.getBoundingClientRect(),x=(e.clientX-b.left)*c.width/b.width,y=(e.clientY-b.top)*c.height/b.height;
+ const dist=p=>Math.hypot(p.x-x,p.y-y);
+ const p=rows().filter(q=>dist(q)<45).sort((a,b)=>dist(a)-dist(b))[0];
+ if(p && show){selected=selected===p.track?null:p.track;draw()}else play();
+};
+if(v.requestVideoFrameCallback){
+ const tick=(_,m)=>{if(!v.paused)sync(m.mediaTime);v.requestVideoFrameCallback(tick)};
+ v.requestVideoFrameCallback(tick);
+}else v.ontimeupdate=()=>{if(!v.paused)sync(v.currentTime)};
+v.onended=()=>seek(+time.max);
+draw();
+</script></html>

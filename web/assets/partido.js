@@ -5,7 +5,7 @@ const LAST_WINDOW_S = 300;
 
 const state = {
   id: qs("id"), match: null, data: null, fps: 25, n: 0, frame: 0, selected: null, scope: "full", filter: "all",
-  toggles: { labels: true, ball: true, shape: true, trail: true, lines: false },
+  toggles: { stable: true, labels: true, ball: true, shape: true, trail: true, lines: false, space: false },
   sort: { key: "distance", dir: -1 }, lastDrawn: -1,
   mom: { team: "all", kind: "all", type: null, active: null },
 };
@@ -45,15 +45,24 @@ function colorOf(t) {
   return t.team ? teamInfo(state.match, t.team).ui : "#9ca3af";
 }
 // nombre: el que puso el entrenador, si no el de la alineación oficial por su puesto (t.pname), si no la etiqueta
-const nameOf = (t) => (t ? state.match?.players?.[t.label] || t.pname || t.label : "?");
+const nameOf = (t) => (t ? state.match?.players?.[t.label] || nombreGlobal(t) || t.label : "?");
 // en el vídeo, el nombre de ese momento (un track puede cambiar de nombre si dos se disputaban el mismo puesto)
 // [nombre, seguro]: seguro = puesto por el entrenador o confirmado por el dorsal; si no, probable (por su puesto)
 function nameAt(t, f) {
   if (!t) return [null, false];
   if (state.match?.players?.[t.label]) return [state.match.players[t.label], true];
-  const k = f - t.f0;
-  if (t.pseg) { for (const [a, b, nm, sure] of t.pseg) if (k >= a && k <= b) return [nm, !!sure]; return [null, false]; }
-  return [t.pname || null, false];
+  const temporal=identidadTemporal(t,f);
+  if(temporal[1]) return temporal;
+  const link=t.visualLink;
+  if(link && !temporal[0] && f>=link.start && f<=link.end){
+    const original=state.data.tracks[link.parent];
+    if(original && !state.match?.players?.[original.label]) return [original.label,false];
+  }
+  const id=state.liveIndex?.get(t);
+  if(state.continuity?.risk.get(f)?.has(id)) return [t.label,false];
+  const parent=state.continuity?.alias.get(id);
+  if(parent!=null && !temporal[0]) return [state.data.tracks[parent].label,false];
+  return temporal;
 }
 // recuadros sin posición en el campo con dorsal leído
 function ghostName(id, f) {
@@ -102,8 +111,9 @@ function applyTeams() {
   document.querySelectorAll(".tname-b").forEach((e) => (e.textContent = B.name));
   document.querySelectorAll(".tshort-a").forEach((e) => (e.textContent = A.short));
   document.querySelectorAll(".tshort-b").forEach((e) => (e.textContent = B.short));
-  document.querySelectorAll(".team-badge.a b").forEach((e) => (e.style.color = inkOn(A.color)));
-  document.querySelectorAll(".team-badge.b b").forEach((e) => (e.style.color = inkOn(B.color)));
+  document.querySelectorAll(".team-badge.a b").forEach((e) => (e.style.color = inkOn(A.ui)));
+  document.querySelectorAll(".team-badge.b b").forEach((e) => (e.style.color = inkOn(B.ui)));
+  $("possA").style.color = inkOn(A.ui); $("possB").style.color = inkOn(B.ui);
   const team = (t) => `<span class="crest" style="background:${t.color};color:${inkOn(t.color)}">${esc(t.short)}</span>
     <div style="min-width:0"><div class="tn">${esc(t.name)}</div>${state.match.our === t.key ? '<span class="tag-our">TU EQUIPO</span>' : ""}</div>`;
   $("mhA").innerHTML = team(A); $("mhB").innerHTML = team(B);
@@ -130,6 +140,9 @@ function playerStats(t, fa, fb) {
     if (t.x[k] != null) vis++;
     if (t.v[k] != null) run++;                      // velocidad fiable (calibración que no resbala)
   }
+  for (const [a, b] of t.est || []) {
+    vis -= Math.max(0, Math.min(b, kb) - Math.max(a, k0) + 1);
+  }
   // secs: tiempo a la vista; vsecs: tiempo con velocidad fiable, la base de m/min y de las cifras por 90'
   const secs = vis / state.fps, vsecs = run / state.fps, dist = cd(kb) - cd(ka);
   const ti = state.data.tracks.indexOf(t);
@@ -145,7 +158,7 @@ function playerStats(t, fa, fb) {
 
 function windowFrames() {
   const fb = state.scope === "full" ? Math.max(0, state.n - 1) : state.frame;
-  return [state.scope === "last" ? Math.max(0, fb - LAST_WINDOW_S * state.fps + 1) : 0, fb];
+  return [state.scope === "last" ? Math.max(0, fb - Math.round(LAST_WINDOW_S * state.fps) + 1) : 0, fb];
 }
 
 // ---------- overlay del vídeo ----------
@@ -154,14 +167,862 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
+function visualKit(t,f) {
+  if (!state.toggles.stable) return t.team;
+  if (t.kitSegments) return t.kitSegments.find(([a,b])=>a<=f && f<=b)?.[2] || "?";
+  return teamsDoubtful(state.data.meta, state.match) ? "?" : t.team;
+}
+function showIdentity(t,f) {
+  if(!state.toggles.stable) return true;
+  if(state.match?.players?.[t.label]) return true;
+  return visualKit(t,f)===t.team && !state.continuity.risk.get(f)?.has(state.liveIndex.get(t)) && nameAt(t,f)[1];
+}
+// El informe del laboratorio nunca se mezcla con state.data ni con las estadísticas.
+let calibrationPreview = null;
+
+function reviewDecoder() {
+  const source=document.createElement("video");
+  source.muted=true;
+  source.playsInline=true;
+  source.preload="auto";
+  const waitFor=(event,action)=>new Promise((resolve,reject)=>{
+    const cleanup=()=>{
+      clearTimeout(timer);
+      source.removeEventListener(event,ok);
+      source.removeEventListener("error",fail);
+    };
+    const ok=()=>{ cleanup(); resolve(); };
+    const fail=()=>{ cleanup(); reject(new Error(event)); };
+    const timer=setTimeout(fail,15000);
+    source.addEventListener(event,ok);
+    source.addEventListener("error",fail);
+    try { action(); } catch { fail(); }
+  });
+  return {source,waitFor};
+}
+
+async function compararEquipacion(first,second) {
+  const {source,waitFor}=reviewDecoder();
+  const canvas=document.createElement("canvas");
+  canvas.width=8; canvas.height=12;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  ctx.imageSmoothingQuality="high";
+  async function sample({focus,box:[x,y,u,v]}) {
+    if (u-x<8 || v-y<24 || x<0 || y<0 || u>source.videoWidth || v>source.videoHeight) return null;
+    const time=(focus+.5)/state.fps;
+    await waitFor("seeked",()=>{source.currentTime=time;});
+    if (Math.abs(source.currentTime-time)>1/state.fps || source.readyState<2) throw Error();
+    ctx.drawImage(source,x,y,u-x,v-y,0,0,8,12);
+    return ctx.getImageData(0,0,8,12).data.filter((_,i)=>i%4!==3);
+  }
+  try {
+    await waitFor("loadedmetadata",()=>{source.src=video.currentSrc || video.src;});
+    if (source.videoWidth!==state.data.meta.width || source.videoHeight!==state.data.meta.height) throw Error();
+    return coincideEquipacion(await sample(first),await sample(second));
+  } finally {source.removeAttribute("src"); source.load();}
+}
+
+function reviewedSummary(label,clips) {
+  const stats=Coach.reviewedStats(state.data,clips,label);
+  if (!stats) return "";
+
+  const values=[
+    [t("Tiempo revisado"),fmt(stats.duration,1)+" s"],
+    [t("Tiempo medido"),fmt(stats.measured,1)+" s"],
+    [t("Distancia parcial"),stats.distance===null?"—":fmt(stats.distance,1)+" m"],
+    [t("Pases con salida conocida"),stats.passes??"—"],
+    [t("Recepciones"),stats.received]
+  ];
+  const coverage=stats.coverage;
+  return `<div class="reviewMetrics">${values.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join("")}</div>
+    <small>${t("La distancia solo cubre el tiempo medido. Pases y recepciones estimados en tramos aceptados. La raya indica datos insuficientes.")}</small>
+    <small>${t("Tiempo sin posición")}: ${fmt(coverage.missing,1)} s · ${t("Posición estimada")}: ${fmt(coverage.estimated,1)} s · ${t("Sin velocidad válida")}: ${fmt(coverage.speed,1)} s</small>`;
+}
+
+async function exportPlayerReview(label, clips) {
+  const summary=reviewedSummary(label,clips);
+  const en=window.PIZARRA_LANG==="en";
+  const {source,waitFor}=reviewDecoder(), canvas=document.createElement("canvas");
+  const ctx=canvas.getContext("2d");
+  canvas.width=960; canvas.height=540;
+  const title=esc(state.match.title || state.id);
+  const playerTitle=label.includes("#") ? esc(teamName(label[0]))+" · "+esc(label) : esc(label);
+  const pages=[];
+  try {
+    await waitFor("loadedmetadata",()=>{ source.src=video.currentSrc || video.src; });
+    const w=source.videoWidth,h=source.videoHeight;
+    if (w!==state.data.meta.width || h!==state.data.meta.height) throw Error();
+    for (const r of clips) {
+      const time=(r.focus+.5)/state.fps;
+      await waitFor("seeked",()=>{source.currentTime=time;});
+      if (Math.abs(source.currentTime-time)>1/state.fps || source.readyState<2) throw Error();
+      const [x,y,u,v]=r.box;
+      const cw=Math.min(w,h*16/9,Math.max(w*.36,(v-y)*7));
+      const ch=cw*9/16;
+      const left=Math.max(0,Math.min(w-cw,(x+u-cw)/2));
+      const top=Math.max(0,Math.min(h-ch,(y+v-ch)/2));
+      ctx.drawImage(source,left,top,cw,ch,0,0,960,540);
+      const scale=960/cw;
+      for (const [color,width] of [["#10201d",8],["#5bffcf",4]]) {
+        ctx.lineWidth=width; ctx.strokeStyle=color;
+        ctx.strokeRect((x-left)*scale-4,(y-top)*scale-4,(u-x)*scale+8,(v-y)*scale+8);
+      }
+      const note=r.note.trim();
+      pages.push(`<article><img alt="${esc(label)} · ${mmss(r.focus/state.fps)}" src="${canvas.toDataURL("image/jpeg",.88)}">
+        <section><strong>${r.start===r.end?mmss(r.focus/state.fps):mmss(r.start/state.fps)+" – "+mmss(r.end/state.fps)}</strong>
+        <small>${en?"Still":"Fotograma"} · ${mmss(r.focus/state.fps)}</small>
+        ${note?`<p>${esc(note)}</p>`:""}</section></article>`);
+    }
+  } finally { source.removeAttribute("src"); source.load(); }
+  const body=`<!doctype html><html lang="${en?"en":"es"}"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+    <title>Pizarra · ${esc(label)} · ${title}</title><style>
+    *{box-sizing:border-box}body{font:16px/1.45 system-ui;color:#122937;background:#eff4f5;max-width:980px;margin:auto;padding:3%;overflow-wrap:anywhere}
+    header{border-top:5px solid #08795d;padding:18px 0}b{color:#08795d;letter-spacing:2px;font-size:13px}
+    .reviewMetrics{display:flex;flex-wrap:wrap;gap:12px 24px;margin:6px 0}
+    .reviewMetrics strong{color:#08795d}header>small{font-size:12px}
+    h1{margin:.25em 0;font-size:32px;line-height:1.2}
+    article{display:grid;grid-template-columns:55% 1fr;align-items:center;background:white;border:1px solid #cddade;border-radius:12px;overflow:hidden;margin:0 0 16px;break-inside:avoid}
+    img{width:100%;display:block}section{padding:18px}strong{font-size:20px}small{display:block;color:#465f69}p{white-space:pre-wrap;margin:12px 0 0}
+    @media screen and (max-width:660px){article{display:block}}@media print{body{padding:0;background:white;font-size:11pt}header{break-after:avoid}}
+    </style><header><b>PIZARRA · ${t("FICHA INDIVIDUAL")}</b><h1>${playerTitle}</h1>${title}${summary}</header>
+    ${pages.join("")}<small>${t("Selección de tramos revisados. Los tiempos corresponden al vídeo original.")}</small></html>`;
+  downloadText("pizarra_"+label.replace("#","-")+"_"+Date.now()+".html","text/html",body);
+}
+
+function setupIdentityReview() {
+  const panel=$("idReview"), picker=$("idFile"), list=$("idCases"), status=$("idStatus");
+  const key="pizarra.identity."+state.id;
+  const format="pizarra-identity-v1";
+  $("idExport").onclick=()=>{
+    if (!rows.length) return;
+    const report={format,video:state.data.meta.video,frames:state.n,fps:state.fps,aliases:rows};
+    downloadText("pizarra_identidades_"+state.id+"_"+Date.now()+".json","application/json",JSON.stringify(report));
+  };
+  let rows=[], saved=true;
+  const labels=["Pendiente","Aceptada","Original"];
+  const refresh=()=>{
+    $("idControls").hidden=!rows.length;
+    const pending=rows.filter(r=>!r.decision).length;
+    const index=Math.max(0,list.selectedIndex);
+    list.replaceChildren(...rows.map((r,i)=>new Option(
+      (r.start===r.end?mmss(r.focus/state.fps):mmss(r.start/state.fps)+" – "+mmss(r.end/state.fps))+"   "+(r.track===null?t("Recuadro manual"):r.original)+" → "+r.display+" · "+t(labels[r.decision]),i)));
+    if (rows.length) list.selectedIndex=index;
+    $("idNote").value=rows[index]?.note || "";
+    const groups=new Map();
+    rows.forEach((r,i)=>{
+      if (r.decision!==1) return;
+      if (!groups.has(r.display)) groups.set(r.display,[]);
+      groups.get(r.display).push(i);
+    });
+    $("idClips").hidden=!groups.size;
+    $("idGroups").replaceChildren();
+    for (const [label,indices] of groups) {
+      const group=document.createElement("div"), name=document.createElement("strong");
+      group.className="idRow";
+      name.textContent=label.includes("#")?teamName(label[0])+" · "+label:label;
+      group.append(name);
+      for (const i of indices) {
+        const btn=document.createElement("button"), r=rows[i];
+        btn.type="button";
+        btn.className="chip";
+        btn.textContent=r.start===r.end?mmss(r.focus/state.fps):mmss(r.start/state.fps)+" – "+mmss(r.end/state.fps);
+        btn.setAttribute("aria-current",String(i===index));
+        btn.onclick=()=>{ list.selectedIndex=i; jump(); };
+        group.append(btn);
+      }
+      const card=document.createElement("button");
+      card.type="button"; card.className="chip";
+      card.textContent=t("Descargar ficha");
+      card.onclick=async()=>{
+        card.disabled=true;
+        const clips=indices.map(i=>({...rows[i]}));
+        try { await exportPlayerReview(label,clips); }
+        catch { toast(t("No se pudo crear la ficha. Comprueba el vídeo y vuelve a intentarlo."),6000); }
+        finally { card.disabled=false; }
+      };
+      group.append(card);
+      const summary=reviewedSummary(label,indices.map(i=>rows[i]));
+      if (summary) {
+        const metrics=document.createElement("div");
+        metrics.className="reviewSummary";
+        metrics.innerHTML=summary;
+        group.append(metrics);
+      }
+      $("idGroups").append(group);
+    }
+    const manual=rows[index]?.manual===true;
+    $("idExtend").hidden=!manual;
+    $("idReturn1").hidden=$("idReturn2").hidden=!manual;
+    $("idCompare").hidden=!originOf(rows[index]);
+    showEvidence(rows[index]);
+    $("idRemove").hidden=!manual;
+    for (const id of ["idYes","idNo","idUndo"]) $(id).hidden=manual;
+    $("idUndo").disabled=!rows[index]?.decision;
+    $("idNext").disabled=!pending;
+    status.textContent=saved ? (rows.length ? t("Pendientes")+"  "+pending+" / "+rows.length : "") : t("Sin guardar en este navegador");
+    drawOverlay();
+  };
+  state.refreshReview=refresh;
+  function persist(rebuild=true) {
+    try { localStorage.setItem(key,JSON.stringify(rows)); saved=true; } catch { saved=false; }
+    if (rebuild) refresh();
+    else if (!saved) status.textContent=t("Sin guardar en este navegador");
+  }
+  $("idNote").oninput=()=>{
+    rows[list.selectedIndex].note=$("idNote").value;
+    persist(false);
+  };
+  function validate(items) {
+    if (!Array.isArray(items) || !items.length || items.length>500) throw Error();
+    const clean=[];
+    for (const {track,start,end,focus,original,display,box,decision=0,note="",manual=false,sourceFocus} of items) {
+      if (typeof manual!=="boolean" || typeof display!=="string" ||
+          (manual && (start!==end || decision!==1 || !display.includes("#"))) ||
+          typeof note!=="string" || note.length>400 || ![start,end,focus].every(Number.isInteger) ||
+          !/^(?:[AB]#[1-9]\d?|C\d{2,4})$/.test(display) || start<0 || start>focus || focus>end ||
+          end>=state.rawBoxes.length || ![0,1,2].includes(decision) || !Array.isArray(box) || box.length!==4 ||
+          clean.some(a=>((track!==null && a.track===track) || a.display===display) && start<=a.end && end>=a.start)) throw Error();
+      if (track===null) {
+        if (!manual || original!=="" || !validBox(box)) throw Error();
+      } else {
+        const row=state.data.tracks[track];
+        if (!Number.isInteger(track) || !row || row.role!=="player" || row.label!==original ||
+            (!manual && display.includes("#") && display[0]!==row.team) ||
+            !state.rawBoxes[focus]?.some(b=>b[0]===track && box.every((x,j)=>x===b[j+1]))) throw Error();
+      }
+      if (sourceFocus!==undefined && (!Number.isInteger(sourceFocus) || sourceFocus<0 || manual ||
+          start!==end || sourceFocus>=focus || focus-sourceFocus>2*state.fps+1.5)) throw Error();
+      clean.push({track,start,end,focus,original,display,box,decision,note,manual,sourceFocus});
+    }
+    return clean.sort((a,b)=>a.start-b.start);
+  }
+  function jump() {
+    const row=rows[list.selectedIndex];
+    if (!row) return;
+    video.pause();
+    seekFrame(row.focus);
+    refresh();
+  }
+  function validBox([x,y,u,v]) {
+    const {width,height}=state.data.meta;
+    return [x,y,u,v].every(Number.isInteger) && x>=0 && y>=0 && u<=width && v<=height && u-x>=4 && v-y>=8;
+  }
+  let draft=null;
+  function cancelMark() {
+    draft=null;
+    overlay.style.cursor="";
+    $("idDraw").textContent=t("Marcar a mano");
+    previousTrack=undefined;
+  }
+  $("idDraw").onclick=()=>{
+    if (draft) cancelMark();
+    else {
+      video.pause();
+      draft={focus:state.frame};
+      overlay.style.cursor="crosshair";
+      $("idDraw").textContent=t("Cancelar marca");
+      $("idTeam").value=state.data.tracks[state.selected]?.team==="B"?"B":"A";
+      $("idNumber").value="";
+    }
+    drawOverlay();
+  };
+  overlay.addEventListener("click",e=>{
+    if (!draft) return;
+    e.stopImmediatePropagation();
+    const r=overlay.getBoundingClientRect(), {width,height}=state.data.meta;
+    const x=Math.round((e.clientX-r.left)*width/r.width), y=Math.round((e.clientY-r.top)*height/r.height);
+    if (!draft.point || draft.box) draft={focus:state.frame,point:[x,y]};
+    else {
+      const [a,b]=draft.point;
+      const box=[Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)];
+      if (!validBox(box)) { status.textContent=t("Amplía el recuadro del jugador"); return; }
+      draft.box=box;
+      status.textContent="";
+      $("idNumber").focus({preventScroll:true});
+    }
+    drawOverlay();
+  },true);
+  function currentDetection() {
+    if (draft) return draft.box ? {...draft,track:null,player:{label:""}} : null;
+    const track=state.selected, player=state.data.tracks[track];
+    if (player?.role!=="player" || !["A","B"].includes(player.team)) return null;
+    const f=state.frame;
+    for (const focus of [f,f-1,f+1]) {
+      const boxes=state.rawBoxes[focus]?.filter(b=>b[0]===track);
+      if (boxes?.length===1) return {track,player,focus,box:boxes[0].slice(1,5)};
+    }
+    return null;
+  }
+  $("idTeam").replaceChildren(...["A","B"].map(k=>new Option(k+" · "+teamName(k),k)));
+  let previousTrack;
+  function showSelection() {
+    if (!panel.open) return;
+    if (draft && (!video.paused || draft.focus!==state.frame)) cancelMark();
+    if (!draft && previousTrack!==state.selected) {
+      previousTrack=state.selected;
+      $("idTeam").value=state.data.tracks[state.selected]?.team || "";
+      $("idNumber").value="";
+    }
+    const selected=video.paused && currentDetection();
+    const text=draft ? (draft.box?t("Recuadro manual"):draft.point?t("Toca la esquina opuesta"):t("Toca una esquina del recuadro del jugador")) :
+      selected ? selected.player.label+" · "+mmss(selected.focus/state.fps) : t("Pausa y selecciona un jugador visible");
+    if ($("idSelected").textContent!==text) $("idSelected").textContent=text;
+    $("idAdd").disabled=!selected;
+  }
+  $("idAdd").onclick=()=>{
+    const item=currentDetection(), number=$("idNumber").valueAsNumber;
+    if (!item || !video.paused) return;
+    if (!Number.isInteger(number) || number<1 || number>99) {
+      status.textContent=t("Introduce un dorsal del 1 al 99");
+      return;
+    }
+    const {track,player,focus,box}=item, display=$("idTeam").value+"#"+number;
+    const existing=rows.findIndex(r=>r.start<=focus && focus<=r.end && ((track!==null && r.track===track) || r.display===display));
+    if (existing>=0) {
+      if (draft) cancelMark();
+      list.selectedIndex=existing;
+      jump();
+      status.textContent=t("Ya hay un tramo para esa pista o dorsal en este instante");
+      return;
+    }
+    try {
+      rows=validate([...rows,{track,focus,box,start:focus,end:focus,display,original:player.label,decision:1,manual:true}]);
+    } catch { status.textContent=t("No se pudo añadir el fotograma"); return; }
+    if (draft) cancelMark();
+    persist();
+    list.selectedIndex=rows.findIndex(r=>r.focus===focus && r.display===display);
+    jump();
+    $("idNote").focus({preventScroll:true});
+  };
+  $("idExtend").onclick=()=>{
+    const anchor=rows[list.selectedIndex];
+    const info={};
+    const found=proponerContinuidad(anchor,state.rawBoxes,state.data.tracks,state.fps,rows,info);
+    if (!found.length) {
+      status.textContent=info.occlusion ? t("Hay recuadros cercanos o superpuestos. Marca al jugador cuando se vea separado.") :
+        t("Sin continuidad clara o tramo ya revisado");
+      return;
+    }
+    try { rows=validate([...rows,...found]); }
+    catch { status.textContent=t("No se pudieron añadir los tramos"); return; }
+    persist();
+    list.selectedIndex=rows.findIndex(r=>r.focus===found[0].focus && r.display===anchor.display);
+    jump();
+    status.textContent=t("Revisa los extremos antes de aceptar cada tramo")+" · "+found.length;
+  };
+  function originOf(row) {
+    if (!row || row.manual || row.start!==row.end) return null;
+    return rows.find(r=>r.manual && r.display===row.display && r.focus===row.sourceFocus);
+  }
+  function reading(row) {
+    if (!row || row.track===null || !row.display.includes("#")) return null;
+    const player=state.data.tracks[row.track];
+    if (player.pname_src!=="dorsal") return null;
+    const [name,sure]=identidadTemporal(player,row.focus);
+    const number=sure && /^#?([1-9]\d?)(?:\s|$)/.exec(name||"");
+    return number ? {number:number[1],conflict:row.display.split("#")[1]!==number[1]} : null;
+  }
+
+  let currentPair=null;
+  function showEvidence(row) {
+    const read=reading(row), note=$("idReading");
+    note.hidden=!read;
+    note.classList.toggle("conflict",!!read?.conflict);
+    note.textContent=read ? t("Dorsal del análisis")+" · #"+read.number+
+      (read.conflict ? " · "+t("No coincide con la etiqueta. Comprueba el vídeo.") : "") : "";
+    const origin=originOf(row), wrap=$("idPair"), images=$("idPairImages"), msg=$("idPairState");
+    const resetSamples=()=>{
+      $("idNearby").hidden=true;
+      $("idNearby").disabled=false;
+      $("idNearbyImages").replaceChildren();
+      $("idNearbyState").textContent="";
+    };
+    if (!panel.open || !origin) {
+      resetSamples();
+      currentPair=null;
+      wrap.hidden=true;
+      images.replaceChildren();
+      return;
+    }
+    const token=JSON.stringify([origin.focus,origin.box,row.focus,row.box,row.display]);
+    if (currentPair?.token===token) return;
+    resetSamples();
+    const request=currentPair={token};
+    wrap.hidden=false;
+    images.replaceChildren();
+    msg.textContent=t("Ampliando los dos fotogramas…");
+    renderPair(origin,row,request).catch(()=>{
+      if (currentPair!==request) return;
+      currentPair=null;
+      msg.textContent=t("No se pudieron ampliar las imágenes. Revisa el vídeo.");
+    });
+  }
+
+  async function evidenceCrop(source,waitFor,item,color) {
+    const w=source.videoWidth,h=source.videoHeight;
+    if (w!==state.data.meta.width || h!==state.data.meta.height) throw Error();
+    const time=(item.focus+.5)/state.fps;
+    await waitFor("seeked",()=>{source.currentTime=time;});
+    if (Math.abs(source.currentTime-time)>1/state.fps || source.readyState<2) throw Error();
+    const [x,y,u,v]=item.box;
+    const canvas=document.createElement("canvas");
+    canvas.width=240; canvas.height=264;
+    const ctx=canvas.getContext("2d");
+    const scale=Math.min(192/(u-x),216/(v-y));
+    const dx=120-(x+u)*scale/2,dy=132-(y+v)*scale/2;
+    ctx.drawImage(source,dx,dy,w*scale,h*scale);
+    ctx.strokeStyle=color;
+    ctx.lineWidth=2;
+    ctx.strokeRect(dx+x*scale-4,dy+y*scale-4,(u-x)*scale+8,(v-y)*scale+8);
+    return canvas;
+  }
+
+  $("idNearby").onclick=async()=>{
+    const request=currentPair, row=rows[list.selectedIndex];
+    if (!request || !originOf(row)) return;
+    const items=muestrasCercanas(row,state.rawBoxes,state.data.tracks,state.fps,rows);
+    const msg=$("idNearbyState"), btn=$("idNearby");
+    if (!items.length) {
+      msg.textContent=t("No hay continuidad suficiente para mostrar otros instantes.");
+      return;
+    }
+    const {source,waitFor}=reviewDecoder();
+    btn.disabled=true;
+    msg.textContent=t("Preparando la secuencia…");
+    const results=[];
+    try {
+      await waitFor("loadedmetadata",()=>{source.src=video.currentSrc || video.src;});
+      for (const item of items) {
+        if (currentPair!==request) return;
+        const canvas=await evidenceCrop(source,waitFor,item,"#d4dfe8");
+        const button=document.createElement("button");
+        button.type="button";
+        const [x,y,u,v]=item.box;
+        if (u-x>=16 && v-y>=45 && x>=0 && y>=0 && u<=source.videoWidth && v<=source.videoHeight) {
+          const patch=document.createElement("canvas");
+          patch.width=patch.height=24;
+          const ctx=patch.getContext("2d");
+          ctx.drawImage(source,x+.16*(u-x),y+.12*(v-y),.68*(u-x),.35*(v-y),0,0,24,24);
+          button.dataset.detail=detalleCamiseta(ctx.getImageData(0,0,24,24).data).toFixed(1);
+        }
+        const dt=(item.focus-row.focus)/state.fps;
+        const text=(dt>0?"+":"")+dt.toFixed(2)+" s";
+        button.append(canvas,document.createTextNode(text));
+        button.onclick=()=>{video.pause(); seekFrame(item.focus);};
+        results.push(button);
+      }
+      if (currentPair!==request) return;
+      const best=results.slice().sort((a,b)=>(Number(b.dataset.detail)||0)-(Number(a.dataset.detail)||0))[0];
+      if (Number(best.dataset.detail)>=18) {
+        best.classList.add("idDetail");
+        const badge=document.createElement("strong");
+        badge.textContent=t("Mayor contraste");
+        best.append(badge);
+      }
+      $("idNearbyImages").replaceChildren(...results);
+      msg.textContent=t("Toca una imagen para verla en el vídeo. La etiqueta solo se aplica al candidato.");
+      btn.hidden=true;
+    } catch {
+      if (currentPair===request) msg.textContent=t("No se pudieron ampliar las imágenes. Revisa el vídeo.");
+    } finally {
+      if (currentPair===request) btn.disabled=false;
+      source.removeAttribute("src"); source.load();
+    }
+  };
+
+  async function renderPair(origin,row,request) {
+    const {source,waitFor}=reviewDecoder();
+    const figures=[];
+    try {
+      await waitFor("loadedmetadata",()=>{source.src=video.currentSrc || video.src;});
+      const w=source.videoWidth,h=source.videoHeight;
+      if (w!==state.data.meta.width || h!==state.data.meta.height) throw Error();
+      for (const item of [origin,row]) {
+        if (currentPair!==request) return;
+        const canvas=await evidenceCrop(source,waitFor,item,item===origin?"#68f3c1":"#ffd279");
+        const fig=document.createElement("figure"), caption=document.createElement("figcaption");
+        caption.textContent=(item===origin?t("Origen"):t("Candidato"))+" · "+mmss(item.focus/state.fps);
+        canvas.setAttribute("aria-label",caption.textContent);
+        fig.append(caption,canvas);
+        figures.push(fig);
+      }
+      if (currentPair!==request) return;
+      $("idPairImages").replaceChildren(...figures);
+      $("idNearby").hidden=false;
+      $("idPairState").textContent=row.display+" · "+t("Comprueba el dorsal y la equipación en ambas imágenes.");
+    } finally {source.removeAttribute("src"); source.load();}
+  }
+  $("idCompare").onclick=()=>{
+    const origin=originOf(rows[list.selectedIndex]);
+    if (origin) { video.pause(); seekFrame(origin.focus); }
+  };
+  for (const seconds of [1,2]) $("idReturn"+seconds).onclick=async()=>{
+    const anchor=rows[list.selectedIndex];
+    const args=[anchor,state.rawBoxes,state.data.tracks,state.fps,seconds];
+    let candidate=proponerReaparicion(...args), visual=false;
+    if (!candidate) {
+      const extra=proponerReaparicion(...args,true);
+      if (extra) {
+        $("idReturn1").disabled=$("idReturn2").disabled=true;
+        status.textContent=t("Comparando equipaciones…");
+        try {
+          visual=await compararEquipacion(anchor,extra);
+          if (visual) candidate=extra;
+        } catch {
+          status.textContent=t("No se pudo comparar la equipación en el vídeo.");
+          return;
+        } finally { $("idReturn1").disabled=$("idReturn2").disabled=false; }
+        if (anchor!==rows[list.selectedIndex] || !panel.open) return;
+      }
+    }
+    if (!candidate) {
+      status.textContent=t("Sin candidato claro. Busca al jugador en el vídeo y márcalo a mano.");
+      return;
+    }
+    try { rows=validate([...rows,candidate]); }
+    catch {
+      status.textContent=t("No se pudo añadir el fotograma");
+      return;
+    }
+    persist();
+    list.selectedIndex=rows.findIndex(r=>r.focus===candidate.focus && r.display===candidate.display);
+    jump();
+    status.textContent=visual ? t("Movimiento y equipación compatibles. Comprueba el dorsal antes de aceptar.") :
+      t("Candidato por movimiento. Alterna Ver origen y Ver fotograma antes de aceptar.");
+  };
+  $("idRemove").onclick=()=>{
+    const i=list.selectedIndex;
+    if (!rows[i]?.manual || !confirm(t("¿Eliminar este fotograma y su nota de la ficha?"))) return;
+    rows.splice(i,1);
+    list.selectedIndex=Math.max(0,Math.min(i,rows.length-1));
+    persist();
+  };
+  picker.onchange=async()=>{
+    const file=picker.files[0];
+    if (!file) return;
+    picker.disabled=true;
+    try {
+      if (file.size>2000000) throw Error();
+      const report=JSON.parse(await file.text());
+      const portable=report.format===format;
+      if (report.video!==state.data.meta.video || (report.format!==undefined && !portable) ||
+          (portable && (report.frames!==state.n || report.fps!==state.fps))) throw Error();
+      const incoming=validate(report.aliases);
+      if (!portable && incoming.some(r=>r.manual)) throw Error();
+      const same=(a,b)=>a.manual===b.manual && a.track===b.track && a.start===b.start && a.end===b.end &&
+        a.focus===b.focus && a.display===b.display && a.box.every((v,i)=>v===b.box[i]);
+      // Un informe de propuestas no puede aprobar etiquetas en nombre del entrenador.
+      for (const r of incoming) {
+        const previous=rows.find(a=>same(a,r));
+        if (!portable || !r.note) r.note=previous?.note || "";
+        if (!portable || !r.decision) r.decision=previous?.decision || 0;
+      }
+      const conflicts=rows.filter(a=>(a.decision || a.note) && !incoming.some(b=>same(a,b) && (!a.decision || a.decision===b.decision) && (!a.note || a.note===b.note)));
+      if (conflicts.length && !confirm(t("Se cambiarán o perderán notas o decisiones locales. ¿Continuar?")+" ("+conflicts.length+")")) return;
+      rows=incoming;
+      list.replaceChildren();
+      persist();
+      jump();
+    } catch { status.textContent=t("Revisión incompatible con este análisis"); }
+    finally { picker.value=""; picker.disabled=false; }
+  };
+  for (const [id,value] of [["idYes",1],["idNo",2],["idUndo",0]]) {
+    $(id).onclick=()=>{
+      const row=rows[list.selectedIndex];
+      if (value===1 && reading(row)?.conflict &&
+          !confirm(t("El dorsal leído es distinto. ¿Aceptar la etiqueta de todos modos?"))) return;
+      row.decision=value;
+      persist();
+    };
+  }
+  $("idNext").onclick=()=>{
+    for (let step=1;step<=rows.length;step++) {
+      const i=(list.selectedIndex+step)%rows.length;
+      if (!rows[i].decision) { list.selectedIndex=i; jump(); break; }
+    }
+  };
+  $("idJump").onclick=list.onchange=jump;
+  $("idPlay").onclick=()=>{
+    const row=rows[list.selectedIndex];
+    const neighbour=rows.find(other=>other!==row && other.display===row.display &&
+      Math.min(Math.abs(other.end-row.start),Math.abs(row.end-other.start))<=12);
+    const cut=neighbour ? Math.max(neighbour.start,row.start) : row.focus;
+    seekFrame(Math.max(0,cut-Math.round(2*state.fps)));
+    video.play().catch(()=>{ video.pause(); });
+  };
+  panel.ontoggle=()=>{ if (!panel.open && draft) cancelMark(); showEvidence(rows[list.selectedIndex]); drawOverlay(); };
+  for (const event of ["play","pause"]) video.addEventListener(event,showSelection);
+  state.identityOverlay=(ctx,f,s)=>{
+    if (!panel.open) return;
+    showSelection();
+    if (draft?.point) {
+      const [x,y,u,v]=draft.box || draft.point;
+      ctx.save();
+      ctx.strokeStyle="#ffda59"; ctx.lineWidth=3;
+      if (draft.box) ctx.strokeRect(x*s,y*s,(u-x)*s,(v-y)*s);
+      else ctx.strokeRect(x*s-5,y*s-5,10,10);
+      ctx.restore();
+    }
+    for (const [i,r] of rows.entries()) {
+      if (f<r.start || f>r.end) continue;
+      const selected=rows[list.selectedIndex];
+      if (i!==list.selectedIndex && r.decision!==1 && r.display!==selected?.display) continue;
+      const b=r.manual ? [r.track,...r.box] : state.data.boxes[f]?.find(b=>b[0]===r.track);
+      if (!b) continue;
+      const label=r.decision===1 ? r.display : r.decision===2 ? r.original : r.display+" ?";
+      ctx.save();
+      ctx.font="bold 14px system-ui";
+      ctx.textAlign="left"; ctx.textBaseline="middle";
+      const w=ctx.measureText(label).width+14;
+      const x=Math.max(0,Math.min(b[1]*s,state.data.meta.width*s-w)), y=Math.max(0,b[2]*s-23);
+      ctx.strokeStyle=ctx.fillStyle=r.decision===1?"#68f3c1":r.decision===2?"#eeeeee":"#ffd279";
+      ctx.lineWidth=2;
+      ctx.strokeRect(b[1]*s,b[2]*s,(b[3]-b[1])*s,(b[4]-b[2])*s);
+      ctx.fillRect(x,y,w,22); ctx.fillStyle="#101820"; ctx.fillText(label,x+7,y+11);
+      ctx.restore();
+    }
+  };
+  try { const raw=localStorage.getItem(key); if (raw && raw!=="[]") { rows=validate(JSON.parse(raw)); refresh(); } }
+  catch { status.textContent=t("Revisión incompatible con este análisis"); }
+}
+
+function setupCalibrationReview() {
+  const panel = $("calReview"), picker = $("calFile"), mode = $("calMode");
+  if (!panel || qs("laboratorio") !== "1") return;
+  panel.hidden = false;
+  panel.open = true;
+  const jump = f => { video.pause(); seekFrame(f); };
+  panel.ontoggle = () => drawOverlay();
+  mode.onchange = () => drawOverlay();
+  $("calTrack").onchange = () => {
+    calibrationPreview.selected = $("calTrack").value === "" ? null : Number($("calTrack").value);
+    drawOverlay();
+  };
+  $("calPitch").onclick = event => {
+    const radar = calibrationPreview?.radar;
+    if (!radar) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    let best = null, distance = 14;
+    for (const point of radar.points) {
+      const d = Math.hypot(event.clientX-rect.left-point.x, event.clientY-rect.top-point.y);
+      if (d < distance) { best = point; distance = d; }
+    }
+    if (!best) return;
+    calibrationPreview.selected = best.id;
+    jump(radar.sample);
+  };
+  $("calNext").onclick = () => {
+    const frames = calibrationPreview.samples;
+    jump(frames.find(n=>n>state.frame) ?? frames[0]);
+  };
+  $("calPrev").onclick = () => {
+    const frames = calibrationPreview.samples;
+    jump(frames.findLast(n=>n<state.frame) ?? frames.at(-1));
+  };
+  $("calMax").onclick = () => {
+    calibrationPreview.selected = null;
+    jump(calibrationPreview.peak);
+  };
+  video.addEventListener("pause",()=>{ if (calibrationPreview) drawOverlay(); });
+  $("calStart").onclick = () => jump(calibrationPreview.first);
+  $("calGap").onclick = () => {
+    const gaps = calibrationPreview.gaps;
+    jump(gaps.find(f => f > state.frame) ?? gaps[0]);
+  };
+  $("calLongest").onclick = () => jump(calibrationPreview.longest.start);
+  $("calResume").onclick = () => {
+    const gap = calibrationPreview.missing.get(state.frame);
+    if (gap && gap.end < calibrationPreview.end) jump(gap.end+1);
+  };
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    picker.disabled = true;
+    calibrationPreview = null;
+    $("calControls").hidden = true;
+    $("calPositions").hidden = true;
+    $("calFrame").textContent = "";
+    $("calNotice").textContent = "";
+    try {
+      if (file.size > 20 * 1024 * 1024) throw Error();
+      const r = JSON.parse(await file.text()).review;
+      const meta = state.data.meta;
+      if (r?.format !== "pizarra-calibration-1" || r.clip !== state.id ||
+          r.width !== meta.width || r.height !== meta.height || r.frames !== state.n ||
+          !Number.isFinite(r.fps) || Math.abs(r.fps-state.fps) > .001 ||
+          r.pitch?.[0] !== PITCH.L || r.pitch?.[1] !== PITCH.W ||
+          !Number.isInteger(r.start) || !Number.isInteger(r.end) ||
+          r.start < 0 || r.end >= state.n || r.start > r.end) throw Error();
+      const rows = new Map(), gaps = [];
+      for (const [k,row] of Object.entries(r.rows)) {
+        const f = Number(k);
+        if (!Number.isInteger(f) || String(f)!==k || f<r.start || f>r.end ||
+            !["direct","reference","interpolated"].includes(row.origin)) throw Error();
+        const entry = {origin: row.origin};
+        for (const name of ["current","robust"]) {
+          const H = row[name];
+          if (!Array.isArray(H) || H.length!==9 || !H.every(Number.isFinite)) throw Error();
+          entry[name] = homInv(H);
+          if (!entry[name]?.every(Number.isFinite)) throw Error();
+        }
+        entry.positions = comparePlayerFeet(state.rawBoxes[f] || [],state.data.tracks,row,meta);
+        rows.set(f,entry);
+      }
+      if (!rows.size) throw Error();
+      let first;
+      for (let f=r.start; f<=r.end; f++) {
+        if (rows.has(f)) first ??= f;
+        else if (f===r.start || rows.has(f-1)) gaps.push(f);
+      }
+      const samples = [...rows.keys()].filter(f=>rows.get(f).positions.pairs.length).sort((a,b)=>a-b);
+      const peak = samples.reduce((best,f)=>best==null || rows.get(f).positions.pairs[0].delta >
+        rows.get(best).positions.pairs[0].delta ? f : best,null);
+      const missing = new Map();
+      let longest = null;
+      for (const start of gaps) {
+        let end = start;
+        while (end < r.end && !rows.has(end+1)) end++;
+        const gap = {start,end,length:end-start+1};
+        if (!longest || gap.length > longest.length) longest = gap;
+        for (let f=start; f<=end; f++) missing.set(f,gap);
+      }
+      $("calLongest").disabled = !longest;
+      calibrationPreview = {rows,gaps,missing,longest,first,start:r.start,end:r.end,samples,peak,selected:null};
+      for (const id of ["calNext","calPrev","calMax"]) $(id).disabled = !samples.length;
+      $("calGap").disabled = gaps.length===0;
+      $("calControls").hidden = false;
+      $("calNotice").textContent = rows.size+" de "+(r.end-r.start+1)+" fotogramas con proyección · "+gaps.length+" huecos · "+samples.length+" con jugadores comparables";
+      mode.value = "robust";
+      jump(samples[0] ?? first);
+    } catch {
+      calibrationPreview = null;
+      $("calControls").hidden = true;
+      $("calPositions").hidden = true;
+      $("calNotice").textContent = "No se pudo cargar la comparación. Comprueba el partido, el formato y la duración.";
+    } finally {
+      picker.value = "";
+      picker.disabled = false;
+      drawOverlay();
+    }
+  };
+}
+
+function drawComparisonRadar(preview, f, row, mode, ctxVideo, scale) {
+  preview.radar = null;
+  const panel = $("calPositions");
+  panel.hidden = mode==="off";
+  if (panel.hidden) return;
+  const {ctx,w,h} = fitCanvas($("calPitch"));
+  const P = drawPitch(ctx,0,0,w,h,{dim:true});
+  // En reproducción, el mapa conserva la hora de la última muestra real
+  // solo hasta la siguiente detección programada. Nunca cruza un hueco.
+  let sample = f;
+  if (row && !video.paused && !row.positions.pairs.length && !state.rawBoxes[f]?.length) {
+    for (let j=f-1;j>=f-Math.ceil(state.fps*.08);j--) {
+      if (!preview.rows.has(j)) break;
+      if (state.rawBoxes[j]?.length) { sample=j; break; }
+    }
+  }
+  const pos = preview.rows.get(sample)?.positions;
+  const pairs = pos?.pairs || [];
+  const picker = $("calTrack");
+  $("calPick").hidden = !pairs.length;
+  const chosen = preview.selected===null ? pairs[0] : pairs.find(p=>p.id===preview.selected);
+  const signature = [preview.selected,...pairs.map(p=>p.id)].join(",");
+  if (picker.dataset.ids!==signature) {
+    picker.replaceChildren(new Option("Mayor diferencia del instante",""),
+      ...pairs.map(p=>new Option("Pista "+(p.id+1),String(p.id))));
+    if (!chosen && preview.selected!==null) picker.add(new Option("Pista "+(preview.selected+1)+" · sin dato",String(preview.selected)));
+    picker.dataset.ids = signature;
+  }
+  if (!pairs.length) {
+    $("calCount").textContent = row ? "Sin detecciones comparables" : "Sin proyección para este instante";
+    $("calDetails").textContent = pos ? (pos.outside+pos.missing)+" recuadros excluidos" : "";
+    return;
+  }
+  picker.value = preview.selected===null ? "" : String(preview.selected);
+  $("calCount").textContent = "Fotograma "+sample+" · "+pairs.length+" comparables · "+
+    (pos.outside+pos.missing)+" excluidos";
+  const coords = p => p.map(n=>fmt(n,2)).join(" / ")+" m";
+  $("calDetails").textContent = !chosen ? "Pista seleccionada sin datos en este instante." :
+    "Pista "+(chosen.id+1)+" · ○ Anterior X / Y  "+coords(chosen.current)+
+    "\n● Estabilizada X / Y  "+coords(chosen.robust)+"\nDiferencia  "+fmt(chosen.delta,2)+" m";
+  preview.radar = {sample,points:[]};
+  for (const p of pairs) {
+    for (const name of ["current","robust"]) {
+      const [x,y] = P(...p[name]);
+      preview.radar.points.push({id:p.id,x,y});
+      ctx.beginPath();
+      ctx.arc(x,y,name==="current"?6:3,0,2*Math.PI);
+      ctx.lineWidth = 2;
+      if (name==="current") { ctx.strokeStyle="#ffa648"; ctx.stroke(); }
+      else { ctx.fillStyle="#49deff"; ctx.fill(); }
+    }
+  }
+  if (!chosen) return;
+  const [x,y] = P(...chosen.robust);
+  ctx.strokeStyle="#fff"; ctx.beginPath(); ctx.arc(x,y,10,0,2*Math.PI); ctx.stroke();
+  if (sample===f) {
+    ctxVideo.save();
+    ctxVideo.strokeStyle="#fff"; ctxVideo.lineWidth=2; ctxVideo.beginPath();
+    ctxVideo.arc(chosen.foot[0]*scale,chosen.foot[1]*scale,8,0,2*Math.PI);
+    ctxVideo.stroke();
+    const [,left,top,right,bottom] = state.rawBoxes[f].find(b=>b[0]===chosen.id);
+    ctxVideo.shadowColor = "#000";
+    ctxVideo.shadowBlur = 3;
+    ctxVideo.strokeRect(left*scale,top*scale,(right-left)*scale,(bottom-top)*scale);
+    const text = "Pista "+(chosen.id+1);
+    ctxVideo.font = "bold 12px system-ui";
+    const width = ctxVideo.measureText(text).width+12;
+    const x = Math.max(0,Math.min(chosen.foot[0]*scale-width/2,state.data.meta.width*scale-width));
+    const y = Math.max(0,top*scale-21);
+    ctxVideo.fillStyle = "#101820";
+    ctxVideo.fillRect(x,y,width,20);
+    ctxVideo.fillStyle = "#fff";
+    ctxVideo.textAlign = "left";
+    ctxVideo.textBaseline = "middle";
+    ctxVideo.fillText(text,x+6,y+10);
+    ctxVideo.restore();
+  }
+}
+
+function drawCalibrationReview(ctx, f, s, meta) {
+  const preview = calibrationPreview;
+  if (!preview || !$("calReview").open) return false;
+  const mode = $("calMode").value;
+  const row = preview.rows.get(f);
+  const label = row ? {direct:"Directa",reference:"Transferida desde otro instante",interpolated:"Interpolada"}[row.origin]
+    : (f<preview.start || f>preview.end ? "Fuera del intervalo" : "Sin calibración");
+  const gap = preview.missing.get(f);
+  $("calResume").hidden = !gap || gap.end===preview.end;
+  $("calFrame").textContent = "Fotograma "+f+" · "+label+
+    (gap ? " · "+gap.start+"–"+gap.end+" ("+fmt(gap.length/state.fps,2)+" s)" : "");
+  $("calPositions").hidden = mode==="off";
+  if (mode==="off") return false;
+  if (row) {
+    for (const name of ["current","robust"]) {
+      if (mode!==name && mode!=="both") continue;
+      drawPitchOnImage(ctx,row[name],s,{color:name==="current"?"#ffa648":"#49deff",
+        width:2, dash:name==="current"?[7,5]:[],imgW:meta.width,imgH:meta.height});
+    }
+  }
+  return true;
+}
+
 function drawOverlay() {
   const { ctx, w, h } = fitCanvas(overlay);
   ctx.clearRect(0, 0, w, h);
   const d = state.data, f = state.frame, s = w / d.meta.width;
-  const boxes = d.boxes[f] || [];
+  const boxes = (d.boxes[f] || []).map(b=>{
+    if(!state.toggles.stable || b[0]<0) return b;
+    const get=g=>d.boxes[g]?.find(q=>q[0]===b[0])?.slice(1,5);
+    return [b[0],...(suavizarVista(f,get,state.fps)||b.slice(1,5)),...b.slice(5)];
+  });
   const poss = d.possession[f];
 
-  if (state.toggles.lines && d.homs) {
+  if (!drawCalibrationReview(ctx,f,s,d.meta) && state.toggles.lines && d.homs) {
     const H = d.homs.H[Math.round(f / d.homs.step)];
     const Hpi = H && homInv(H);
     if (Hpi) drawPitchOnImage(ctx, Hpi, s, { color: "rgba(159,232,112,.75)", width: 1.5, imgW: d.meta.width, imgH: d.meta.height });
@@ -181,10 +1042,11 @@ function drawOverlay() {
   const tags = [];
   for (const [ti, x1, y1, x2, y2, code] of boxes) {
     if (ti < 0) {
+      if(state.toggles.stable) continue;
       // detectado en el vídeo pero sin posición en el campo (calibración no fiable en ese momento, o track muy corto):
       // círculo de su equipo algo más tenue, sin nombre ni métricas
       const c = code === "R" ? REF_COLOR : code === "A" || code === "B" ? teamInfo(state.match, code).ui : "#d1d5db";
-      const cx = (x1 + x2) / 2 * s, fy = y2 * s, rw = Math.max(6, (x2 - x1) * s * 0.6);
+      const cx = (x1 + x2) / 2 * s, fy = y2 * s, rw = state.toggles.stable ? Math.max(6,w*.011) : Math.max(6, (x2 - x1) * s * 0.6);
       const gn = state.toggles.labels ? ghostName(ti, f) : null;
       ctx.globalAlpha = gn ? 1 : 0.7;
       footRing(ctx, cx, fy, rw, c, 2);
@@ -192,17 +1054,21 @@ function drawOverlay() {
       if (gn) tags.push([cx, y1 * s, gn, c, true, false, false]);
       continue;
     }
-    const t = d.tracks[ti], c = colorOf(t), sel = ti === state.selected;
-    const cx = (x1 + x2) / 2 * s, fy = y2 * s, rw = Math.max(6, (x2 - x1) * s * 0.6);
+    const t = d.tracks[ti], kit=visualKit(t,f), sel = ti === state.selected;
+    if(kit==="R" && !sel) continue;
+    const c=kit==="?" ? "#aebac3" : state.toggles.stable && (kit==="A" || kit==="B")
+      ? d.meta.visual_kits?.[kit] || teamInfo(state.match,kit).ui : colorOf(t);
+    const cx = (x1 + x2) / 2 * s, fy = y2 * s, rw = state.toggles.stable ? Math.max(6,w*.011) : Math.max(6, (x2 - x1) * s * 0.6);
     footRing(ctx, cx, fy, rw, sel ? "#fff" : c, sel ? 3 : 2);
     if (sel) { ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.beginPath(); ctx.ellipse(cx, fy, rw, rw * 0.32, 0, 0, Math.PI * 2); ctx.fill(); }
     const [nmNow, sure] = nameAt(t, f);
-    if ((state.toggles.labels && (nmNow || !state.unstable)) || sel) {
+    if (showIdentity(t,f) && ((state.toggles.labels && (nmNow || !state.unstable)) || sel)) {
       tags.push([cx, y1 * s, nmNow || nameOf(t), c, sure || !nmNow, sel, ti === poss]);
     }
   }
 
   placeTags(ctx, tags, s, w);
+  state.identityOverlay?.(ctx,f,s);
   const b = d.ball[f];
   if (state.toggles.ball && b) {
     const bx = b[0] * s, by = b[1] * s;
@@ -210,6 +1076,9 @@ function drawOverlay() {
     ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = ctx.strokeStyle;
     ctx.beginPath(); ctx.moveTo(bx - 6, by - 20); ctx.lineTo(bx + 6, by - 20); ctx.lineTo(bx, by - 12); ctx.fill();
+  }
+  if (calibrationPreview && $("calReview").open) {
+    drawComparisonRadar(calibrationPreview,f,calibrationPreview.rows.get(f),$("calMode").value,ctx,s);
   }
 }
 
@@ -238,6 +1107,7 @@ function placeTags(ctx, tags, s, w) {
     }
     drawNameTag(ctx, cx, topY, name, c, sure, sel, hasBall, s, bx, by);
   }
+
 }
 
 // Etiqueta sobre la cabeza. Un nombre probable (solo por su puesto, sin dorsal leído) va más tenue y con "?".
@@ -268,7 +1138,7 @@ function fillBoxGaps(boxes, maxGap = 3) {
       const A = new Map(boxes[prev].map((b) => [b[0], b])), B = boxes[i];
       for (let g = prev + 1; g < i; g++) {
         const t = (g - prev) / (i - prev);
-        boxes[g] = B.filter((b) => A.has(b[0])).map((b) => {
+        boxes[g] = B.filter((b) => b[0]<0 && A.has(b[0])).map((b) => {
           const a = A.get(b[0]);
           return b.map((v, k) => (k >= 1 && k <= 4 && typeof v === "number" ? a[k] + (v - a[k]) * t : (t < 0.5 ? a[k] : v)));
         });
@@ -279,21 +1149,79 @@ function fillBoxGaps(boxes, maxGap = 3) {
 }
 
 // ---------- minimapa ----------
+function insidePitch(p) {
+  return p.every(Number.isFinite) && p[0]>=0 && p[0]<=PITCH.L && p[1]>=0 && p[1]<=PITCH.W;
+}
+function liveLabel(t,f) {
+  const [label,sure] = nameAt(t,f);
+  return label ? label+(sure ? "" : " ?") : t.label;
+}
 let minimapHits = [];
 function hexA(hex, a) {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
+/** Control del espacio (espacio.js) sobre el campo, con los jugadores vistos en este instante. */
+function drawSpace(ctx, P, onPitch, f) {
+  const d = state.data, nota = $("liveSpace");
+  nota.hidden = !state.toggles.space;
+  if (!state.toggles.space) return;
+  if (teamsDoubtful(d.meta, state.match)) { nota.innerHTML = teamsNote(state.id); return; }
+  const H = d.homs?.H[Math.round(f / d.homs.step)], Hpi = H && homInv(H), dt = Math.round(state.fps * 0.2);
+  const jug = onPitch.filter((o) => !o.est || o.between).map(({ t, p }) => {
+    const v = t.v?.[trackAt(t, f)] != null, a = v && posAt(t, f - dt), b = v && posAt(t, f + dt), s = (2 * dt) / state.fps;
+    return { team: visualKit(t, f), x: p[0], y: p[1], vx: a && b ? (b[0] - a[0]) / s : 0, vy: a && b ? (b[1] - a[1]) / s : 0 };
+  });
+  const r = Hpi && Espacio.calcular(jug, { L: PITCH.L, W: PITCH.W, visto: Espacio.enPlano(H, Hpi, d.meta.width, d.meta.height) });
+  if (!r) {
+    nota.textContent = Hpi ? `Espacio: hacen falta ${Espacio.MIN_JUG} jugadores de cada equipo a la vista.` : "Espacio: en este momento no se reconoce el campo.";
+    return;
+  }
+  const col = { A: teamInfo(state.match, "A").ui, B: teamInfo(state.match, "B").ui };
+  // un píxel por celda y se amplía con suavizado: sin cuadrícula ni costuras
+  const c = state.spaceCanvas ||= document.createElement("canvas"); c.width = r.nx; c.height = r.ny;
+  const g = c.getContext("2d"), im = g.createImageData(r.nx, r.ny), rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)), [ca, cb] = [rgb(col.A), rgb(col.B)];
+  r.p.forEach((q, k) => { if (!Number.isNaN(q)) im.data.set([...(q >= 0.5 ? ca : cb), 255 * Math.min(0.7, 0.1 + 1.2 * Math.abs(q - 0.5))], 4 * k); });
+  g.putImageData(im, 0, 0);
+  const [x0, y0] = P(0, 0), [x1, y1] = P(PITCH.L, PITCH.W);
+  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high"; ctx.drawImage(c, x0, y0, x1 - x0, y1 - y0); ctx.restore();
+  nota.innerHTML = `<b>Espacio</b> ${esc(teamName("A"))} ${fmt(r.A)} % · ${esc(teamName("B"))} ${fmt(r.B)} % <span class="badge">beta</span> <span class="muted">De lo que ve la cámara (${fmt(100 * r.visto)} % del campo), quién llegaría antes.</span>`;
+}
+
 function drawMinimap() {
   const { ctx, w, h } = fitCanvas(minimap);
   const d = state.data, f = state.frame;
   const P = drawPitch(ctx, 0, 0, w, h);
-  const onPitch = d.tracks.map((t, i) => ({ t, i, p: posAt(t, f) })).filter((o) => o.p);
+  const detected = new Set((state.rawBoxes?.[f] || []).map(b=>b[0]));
+  const showEst = $("liveEstimates").checked;
+  const stable=state.toggles.stable;
+  const visible=new Set((d.boxes[f]||[]).map(b=>b[0]));
+  const onPitch = [];
+  let outside = 0, hidden = 0;
+  d.tracks.forEach((t,i) => {
+    if(stable && (!visible.has(i) || visualKit(t,f)==="R")) return;
+    const p = stable ? suavizarVista(f,g=>posAt(t,g),state.fps,true) : posAt(t,f);
+    if (!p) return;
+    if (!insidePitch(p)) { outside++; return; }
+    const est = isEst(t,f) || !detected.has(i);
+    if (est && !showEst) { hidden++; return; }
+    const between=est && stable && [f-1,f+1].every(g=>state.rawBoxes[g]?.some(b=>b[0]===i));
+    onPitch.push({t,i,p,est,between});
+  });
+  const selected = onPitch.find(o=>o.i===state.selected);
+  $("liveCalibrate").href = "calibrar.html?id="+encodeURIComponent(state.id)+"&frames="+f;
+  $("livePosition").textContent = selected
+    ? (showIdentity(selected.t,f)?liveLabel(selected.t,f):"Identidad sin verificar")+" · "+(stable?"Vista suavizada · ":"")+(selected.est ? "Interpolación" : "Proyección de los pies")+
+      ` · X ${fmt(selected.p[0],1)} m · Y ${fmt(selected.p[1],1)} m desde la esquina superior izquierda.`
+    : state.selected != null ? "Sin posición mostrable para este jugador en el fotograma."
+    : "Campo "+PITCH.L+" × "+PITCH.W+" m · Selecciona un jugador para ver sus coordenadas.";
+  $("pitchEmpty").textContent = hidden ? "Sin posiciones con detección directa" : "Sin posiciones disponibles en este fotograma";
   minimapHits = [];
   $("pitchEmpty").hidden = onPitch.length > 0;
+  drawSpace(ctx, P, onPitch, f);
   if (state.toggles.shape) {
     for (const k of ["A", "B"]) {
-      const pts = onPitch.filter((o) => o.t.team === k && o.t.role === "player" && !isEst(o.t, f)).map((o) => P(...o.p));
+      const pts = onPitch.filter((o) => visualKit(o.t,f) === k && o.t.role === "player" && (!o.est || o.between)).map((o) => P(...o.p));
       if (pts.length < 3) continue;
       const c = teamInfo(state.match, k).ui;
       ctx.fillStyle = hexA(c, 0.16); ctx.strokeStyle = hexA(c, 0.65); ctx.lineWidth = 1;
@@ -303,15 +1231,18 @@ function drawMinimap() {
   const r = Math.max(3.5, w / 110);
   const fs = Math.max(8, w / 62);
   ctx.font = `600 ${fs}px "SF Mono", ui-monospace, monospace`;
-  const kitOf = (t) => (t.team ? teamInfo(state.match, t.team).color : "#9ca3af");
+  const kitOf = t => {
+    const team=visualKit(t,f);
+    return team==="A"||team==="B" ? (stable && d.meta.visual_kits?.[team]) || teamInfo(state.match,team).color : "#9ca3af";
+  };
   const placed = [];
   // 1) puntos: color real de la equipación con un borde que contrasta con él (azul marino -> borde blanco)
-  for (const { t, i, p } of onPitch) {
-    const [x, y] = P(...p), sel = i === state.selected, est = isEst(t, f), kit = kitOf(t);
+  for (const { t, i, p, est, between } of onPitch) {
+    const [x, y] = P(...p), sel = i === state.selected, kit = kitOf(t);
     const ring = inkOn(kit) === "#ffffff" ? "rgba(255,255,255,.9)" : "rgba(0,0,0,.7)";
-    if (est) {
+    if (est && !between) {
       // posición estimada (tapado o fuera de plano): círculo hueco y discontinuo, sin relleno
-      ctx.save(); ctx.globalAlpha = 0.8; ctx.setLineDash([3, 2]); ctx.strokeStyle = colorOf(t); ctx.lineWidth = 2;
+      ctx.save(); ctx.globalAlpha = 0.8; ctx.setLineDash([3, 2]); ctx.strokeStyle = kit; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     } else {
       ctx.fillStyle = kit; ctx.strokeStyle = ring; ctx.lineWidth = 1.5;
@@ -324,12 +1255,12 @@ function drawMinimap() {
   }
   // 2) etiquetas: la del seleccionado primero; se prueban arriba, abajo, derecha e izquierda del punto y se
   //    omite la que pisaría a otra (en una barrera de 6 jugadores no se lee nada si se dibujan todas)
-  const labelled = onPitch.filter(({ i }) => state.toggles.labels || i === state.selected)
+  const labelled = onPitch.filter(({ i,t }) => showIdentity(t,f) && (state.toggles.labels || i === state.selected))
     .sort((a, b) => (b.i === state.selected) - (a.i === state.selected));
   const hit = (q) => placed.some((o) => q[0] < o[2] && q[2] > o[0] && q[1] < o[3] && q[3] > o[1]);
   ctx.textAlign = "left"; ctx.textBaseline = "top";
   for (const { t, i, p } of labelled) {
-    const [x, y] = P(...p), txt = nameOf(t), tw = ctx.measureText(txt).width, th = fs;
+    const [x, y] = P(...p), txt = liveLabel(t,f), tw = ctx.measureText(txt).width, th = fs;
     const opts = [[x - tw / 2, y - r - th - 2], [x - tw / 2, y + r + 2], [x + r + 3, y - th / 2], [x - r - 3 - tw, y - th / 2]];
     for (let [lx, ly] of opts) {
       lx = Math.max(2, Math.min(w - tw - 2, lx)); ly = Math.max(1, Math.min(h - th - 1, ly));
@@ -342,15 +1273,21 @@ function drawMinimap() {
     }
   }
   const b = d.ball[f];
-  if (state.toggles.ball && b && b[2] != null) {
+  if (state.toggles.ball && b && insidePitch([b[2],b[3]]) && (b[4] || showEst)) {
     const [x, y] = P(b[2], b[3]);
     ctx.fillStyle = "#fff"; ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(x, y, r * 0.75, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.save();
+    if (!b[4]) { ctx.strokeStyle = "#fff"; ctx.setLineDash([3,2]); }
+    ctx.beginPath(); ctx.arc(x, y, r * 0.75, 0, Math.PI * 2);
+    if (b[4]) ctx.fill();
+    ctx.stroke(); ctx.restore();
   }
-  $("onScreen").textContent = `${(d.boxes[f] || []).length} en pantalla`;
+  const estimated = onPitch.filter(o=>o.est).length;
+  $("onScreen").textContent = (onPitch.length-estimated)+" con detección · "+estimated+" estimadas"+
+    (outside ? " · "+outside+" fuera" : "");
   const pi = d.possession[f];
-  $("kOnBall").innerHTML = pi >= 0
-    ? `<span style="color:${colorOf(d.tracks[pi])}">${esc(state.unstable && !state.match?.players?.[d.tracks[pi].label] && d.tracks[pi].team ? teamName(d.tracks[pi].team) : nameOf(d.tracks[pi]))}</span>` : "—";
+  $("kOnBall").innerHTML = pi >= 0 && onPitch.some(o=>o.i===pi && showIdentity(o.t,f))
+    ? `<span style="color:${colorOf(d.tracks[pi])}">${esc(state.unstable && !state.match?.players?.[d.tracks[pi].label] && d.tracks[pi].team ? teamName(d.tracks[pi].team) : liveLabel(d.tracks[pi],f))}</span>` : "—";
   const sh = d.shape[f] || {};
   $("kShapeA").textContent = sh.A ? `${fmt(sh.A[0])} × ${fmt(sh.A[1])} m` : "—";
   $("kShapeB").textContent = sh.B ? `${fmt(sh.B[0])} × ${fmt(sh.B[1])} m` : "—";
@@ -409,7 +1346,16 @@ function drawTimeline() {
     ctx.textAlign = s === 0 ? "left" : s + stepS > secs ? "right" : "center";
     ctx.fillText(mmss(s), X(Math.min(s * state.fps, state.n - 1)), h - 1);
   }
-  const x = X(state.frame);
+  // partido en varios vídeos: dónde se unen, y la 2.ª parte con su nombre
+  (d.meta.parts || []).slice(1).forEach((p, i) => {
+    const px = X(p.frame), dos = p.half === 2 && d.meta.parts[i].half === 1;
+    ctx.fillStyle = dos ? "#eafff4" : "#4d6158"; ctx.fillRect(px - .5, 0, 1, h - 14);
+    if (dos) { ctx.textAlign = px > w - 60 ? "right" : "left"; ctx.fillText("2.ª parte", px + (px > w - 60 ? -4 : 4), h - 16); }
+  });
+  const x = X(state.frame), barra = $("timeline"), seg = Math.floor(state.frame / state.fps);
+  if (barra.getAttribute("aria-valuenow") !== String(seg)) {
+    barra.setAttribute("aria-valuenow", seg); barra.setAttribute("aria-valuemax", Math.floor(secs)); barra.setAttribute("aria-valuetext", `${mmss(seg)} / ${mmss(secs)}`);
+  }
   ctx.fillStyle = "#fff"; ctx.fillRect(x - 1, 0, 2, h - 14);
   ctx.beginPath(); ctx.arc(x, 4, 4, 0, Math.PI * 2); ctx.fill();
 }
@@ -425,23 +1371,24 @@ function drawPlayer() {
   const st = playerStats(t, fa, fb);
   $("pDot").style.background = colorOf(t);
   const custom = state.match.players?.[t.label];
-  $("pName").innerHTML = custom ? `${esc(custom)} <span class="real-label">${esc(t.label)}</span>` : esc(t.label);
+  const nombre = custom || nameOf(t);                     // el mismo nombre que en la lista; la etiqueta interna, detrás
+  $("pName").innerHTML = nombre !== t.label ? `${esc(nombre)} <span class="real-label">${esc(t.label)}</span>` : esc(t.label);
   $("pTeam").textContent = t.role === "referee" ? "Árbitro" : `${teamName(t.team)}${t.role === "goalkeeper" ? " · portero" : ""}`;
   $("pRename").hidden = t.role === "referee" || !$("renameForm").hidden;
   $("pId").textContent = `track ${t.track_id}`;
   const cells = [
-    ["AHORA", st && st.now != null ? fmt(st.now, 1) : "—", "km/h", true],
-    ["DISTANCIA", st ? fmt(st.dist) : "—", "m"],
-    ["POR MINUTO", st ? fmt(st.mpm) : "—", "m"],
-    ["ALTA INT.", st ? fmt(st.hiDist) : "—", "m"],
-    ["SPRINTS", st ? fmt(st.sprints) : "—", ""],
-    ["PUNTA", st && st.top != null ? fmt(st.top, 1) : "—", "km/h"],
-    ["TOQUES", st ? fmt(st.touches) : "—", ""],
-    ["PASES", st && st.attempts ? `${st.passes}/${st.attempts}` : "—", ""],
+    ["Ahora", st && st.now != null ? fmt(st.now, 1) : "—", "km/h", true],
+    ["Distancia", st ? fmt(st.dist) : "—", "m"],
+    ["Por minuto", st && st.mpm != null ? fmt(st.mpm) : st ? `<span title="${MPM_WHY}">—</span>` : "—", "m"],
+    ["Alta int.", st ? fmt(st.hiDist) : "—", "m"],
+    ["Sprints", st ? fmt(st.sprints) : "—", ""],
+    ["Vel. máxima", st && st.top != null ? fmt(st.top, 1) : "—", "km/h"],
+    ["Toques", st ? fmt(st.touches) : "—", ""],
+    ["Pases", st && st.attempts ? `${st.passes}/${st.attempts}` : "—", ""],
   ];
   const tag = betaTag("player", d.meta);
   $("pStats").innerHTML = cells.map(([l, v, u, live]) =>
-    `<div class="stat"><div class="l">${l}${l === "TOQUES" ? "" : tag}</div><div class="v${live ? " live" : ""}">${v}${v !== "—" && u ? `<small>${u}</small>` : ""}</div></div>`).join("");
+    `<div class="stat"><div class="l">${l}${l === "Toques" ? "" : tag}</div><div class="v${live ? " live" : ""}">${v}${v !== "—" && !v.endsWith("—</span>") && u ? `<small>${u}</small>` : ""}</div></div>`).join("");
   const th = d.thresholds;
   $("speedNote").textContent = `· ${fmt(st ? st.secs / 60 : 0, 1)} min rastreado · discontinua: alta int. ${fmt(th.high_intensity_kmh, 1)}, sprint ${fmt(th.sprint_kmh, 1)} km/h`;
   drawSpeedChart(t);
@@ -467,9 +1414,9 @@ function drawSpeedChart(t) {
     ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(w - 6, Y(v)); ctx.stroke();
   }
   ctx.setLineDash([]);
-  const end = Math.min(state.frame, t.f0 + t.v.length - 1);
+  const [fa, fb] = windowFrames(), end = Math.min(fb, t.f0 + t.v.length - 1);       // el mismo tramo que las cifras de encima
   const segs = []; let cur = [];
-  for (let f = t.f0; f <= end; f++) {
+  for (let f = Math.max(fa, t.f0); f <= end; f++) {
     const v = t.v[f - t.f0];
     if (v != null) cur.push([X(f), Y(v)]); else if (cur.length) { segs.push(cur); cur = []; }
   }
@@ -514,7 +1461,6 @@ function drawHeatmap(t, fa, fb) {
 }
 
 // ---------- pestañas ----------
-const MIN_TEAM_SPEED_S = 600, MIN_PLAYER_SPEED_S = 30;
 function teamTotals(team, fa, fb) {
   const d = state.data;
   let dist = 0, hi = 0, spr = 0, secs = 0, vsecs = 0, tracked = 0;
@@ -529,27 +1475,99 @@ function teamTotals(team, fa, fb) {
   const ev = d.events.filter((e) => e.frame >= fa && e.frame <= fb && e.team === team);
   const shapes = d.shape.slice(fa, fb + 1).map((s) => s[team]).filter(Boolean);
   const avg = (k) => (shapes.length ? shapes.reduce((a, s) => a + s[k], 0) / shapes.length : null);
-  // con menos de 10 minutos-jugador de velocidad fiable el ritmo del equipo no es representativo: sin cifra
-  const enough = vsecs >= MIN_TEAM_SPEED_S;
-  return { dist, hi, spr, mpm: enough ? (dist / vsecs) * 60 : null,
-    hi90: enough ? (hi / vsecs) * 5400 : null, spr90: enough ? (spr / vsecs) * 5400 : null,   // por jugador y 90' medidos
+  return { dist, hi, spr, ...teamPace(dist, hi, spr, vsecs),   // por jugador y 90' medidos (common.js)
     passes: ev.filter((e) => e.type === "pass").length,
-    turn: ev.filter((e) => e.type === "turnover").length, width: avg(0), depth: avg(1), tracked };
+    turn: ev.filter((e) => e.type === "turnover").length, ...formaConBase(avg(0), avg(1), shapes.length / Math.max(1, fb - fa + 1)), tracked,
+    shapeShare: shapes.length / Math.max(1, fb - fa + 1) };
 }
 
-function possessionPct(fa, fb) {
+// ---------- comparar dos tramos (Resumen): «¿funcionó el cambio del descanso?» ----------
+// Mismas cuentas que el resumen (teamTotals, possessionStats) en dos ventanas elegidas en minutos.
+// Solo calcula al abrir el desplegable o cambiar un minuto: en un partido de 90' no frena el vídeo.
+function setupTramos() {
+  const box = $("tramosBox"); if (!box) return;
+  const min = Math.max(1, Math.round(state.n / state.fps / 60)), mid = Math.round(min / 2);
+  [["t1a", 0], ["t1b", mid], ["t2a", mid], ["t2b", min]].forEach(([id, v]) => { $(id).value = v; $(id).max = min; });
+  const our = state.match?.our; if (our === "A" || our === "B") $("tramosTeam").value = our;
+  const go = () => { if (box.open) drawTramos(); };
+  box.addEventListener("toggle", go);
+  ["tramosTeam", "t1a", "t1b", "t2a", "t2b"].forEach((id) => $(id).addEventListener("input", go));
+}
+
+function tramoStats(k, ma, mb) {
+  const fps = state.fps, fa = Math.max(0, Math.round(Math.min(ma, mb) * 60 * fps)), fb = Math.min(state.n - 1, Math.round(Math.max(ma, mb) * 60 * fps) - 1);
+  if (!(fb > fa)) return null;
+  const t = teamTotals(k, fa, fb), ps = possessionStats(fa, fb), parte = ps.assigned / ps.frames;
+  return { fa, fb, poss: ps.pct == null ? null : (k === "A" ? ps.pct : 100 - ps.pct), parte,
+    passes: passCount(t.passes, parte), turn: passCount(t.turn, parte), width: t.width, depth: t.depth, mpm: t.mpm, vista: t.shapeShare };
+}
+
+function drawTramos() {
+  const k = $("tramosTeam").value, num = (id) => Number($(id).value) || 0;
+  const a = tramoStats(k, num("t1a"), num("t1b")), b = tramoStats(k, num("t2a"), num("t2b"));
+  const cell = (v, d, u = "") => (v == null || !Number.isFinite(v) ? "—" : `${fmt(v, d)}${u}`);
+  const diff = (x, y, d, u = "") => (x == null || y == null || !Number.isFinite(x) || !Number.isFinite(y) ? "—" : `${y - x > 0 ? "+" : ""}${fmt(y - x, d)}${u}`);
+  $("t1h").textContent = a ? `${mmss(Math.round(a.fa / state.fps))}–${mmss(Math.round((a.fb + 1) / state.fps))}` : "Tramo 1";
+  $("t2h").textContent = b ? `${mmss(Math.round(b.fa / state.fps))}–${mmss(Math.round((b.fb + 1) / state.fps))}` : "Tramo 2";
+  const rows = [["Posesión", "poss", 0, " %"], ["Pases", "passes", 0, ""], ["Pérdidas", "turn", 0, ""], ["Anchura", "width", 1, " m"],
+    ["Profundidad", "depth", 1, " m"], ["Media m/min", "mpm", 0, ""], ["Tiempo con dueño del balón", "parte", 0, " %", 100], ["Tiempo con la forma medida", "vista", 0, " %", 100]];
+  $("tramosRows").innerHTML = rows.map(([name, key, d, u, mul = 1]) => {
+    const r = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * mul * 10 ** d) / 10 ** d);   // la resta cuadra con lo que se ve
+    const x = r(a?.[key]), y = r(b?.[key]);
+    return `<tr><td>${name}</td><td class="mono">${cell(x, d, u)}</td><td class="mono">${cell(y, d, u)}</td><td class="mono">${diff(x, y, d, u)}</td></tr>`;
+  }).join("");
+  const notas = [], tt = window.t || String;   // cada frase por separado: así se traducen
+  if (!a || !b) notas.push(tt("Elige en cada tramo un minuto de inicio menor que el de fin."));
+  else {
+    const lo = Math.min(a.parte, b.parte), hi = Math.max(a.parte, b.parte);
+    if (hi > 0 && lo < hi / 2) notas.push(tt(`Un tramo tiene mucha menos información de quién lleva el balón (${fmt(100 * lo)} % frente a ${fmt(100 * hi)} %): compara con cuidado.`));
+    notas.push(tt("La diferencia no prueba que la causa sea el cambio: revisa las jugadas en el vídeo."));
+  }
+  $("tramosNote").textContent = notas.join(" ");
+}
+
+function possessionStats(fa, fb) {
+  fa = Math.ceil(fa);
   const d = state.data; let pa = 0, pb = 0;
   for (let f = fa; f <= fb; f++) {
     const i = d.possession[f]; if (i < 0) continue;
     if (d.tracks[i].team === "A") pa++; else if (d.tracks[i].team === "B") pb++;
   }
   const tot = pa + pb;
-  return tot ? (100 * pa) / tot : null;
+  return { pct: possShown(tot / (fb - fa + 1), teamsDoubtful(d.meta, state.match)) ? (100 * pa) / tot : null, assigned: tot, frames: fb - fa + 1 };
 }
 
 function drawOverview() {
   const [fa, fb] = windowFrames();
-  const A = possessionPct(fa, fb);
+  const { pct: A, assigned, frames } = possessionStats(fa, fb);
+  const doubtful = teamsDoubtful(state.data.meta, state.match);
+  $("possA").parentElement.style.display = A != null ? "" : "none";
+  $("possCoverage").textContent = assigned
+    ? `Reparto calculado sobre ${mmss(assigned / state.fps)} de ${mmss(frames / state.fps)} del tramo (${fmt(100 * assigned / frames, 1)} %). El tiempo sin equipo asignado queda fuera del cálculo.`
+    : "No se pudo asignar la posesión a ningún equipo en este tramo. Revisa la jugada en el vídeo.";
+  if (doubtful) {
+    $("possCoverage").innerHTML = `No se enseña el reparto: las equipaciones se distinguen mal en este vídeo. <a href="equipos.html?id=${encodeURIComponent(state.id)}">Revisa los equipos</a> y confírmalos para verlo.`;
+  } else if (assigned && A == null) {
+    $("possCoverage").textContent = `No se enseña el reparto: solo se sabe quién tiene el balón ${mmss(assigned / state.fps)} de ${mmss(frames / state.fps)} (${fmt(100 * assigned / frames, 1)} %), y hace falta el 10 %.`;
+  } else if (assigned && assigned < frames/2) {
+    $("possCoverage").textContent += " Hay datos de menos de la mitad del tramo. Evita extrapolar el reparto.";
+  }
+  const panel = $("pendingPossession");
+  const pending = (state.data.summary?.meta?.pending_events ?? state.data.meta.pending_events ?? [])
+    .filter(e=>e.frame>=fa && e.frame<=fb);
+  panel.hidden = !pending.length;
+  panel.querySelector("summary").textContent = `Jugadas fuera del recuento · ${pending.length}`;
+  const reasons = {salto:"salto de posición",sin_balon:"balón sin localizar",disputa:"disputa"};
+  panel.querySelector("div").replaceChildren(...pending.map(e=>{
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = mmss(e.frame/state.fps)+" · "+(e.type==="pass"?"Pase":"Pérdida")+" · "+reasons[e.reason];
+    button.onclick = ()=>{
+      seekFrame(Math.round((e.release_s-1)*state.fps));
+      video.play().catch(()=>{});
+    };
+    return button;
+  }));
   const a = A ?? 50;
   $("possA").style.width = `${a}%`; $("possB").style.width = `${100 - a}%`;
   $("possA").textContent = A != null && a >= 8 ? `${fmt(a)} %` : "";
@@ -563,21 +1581,39 @@ function drawOverview() {
   const shc = (k, f) => sh.filter((x) => x.team === k && f(x)).length;
   // goles: los del resultado introducido si se mira el partido entero y no hay marcador en el vídeo
   const full = fa <= 0 && fb >= state.n - 1, res = !state.data.meta?.scoreboard?.score?.length && state.match.result;
+  const parte = assigned / frames;                       // tiempo con dueño conocido: de ahí salen pases y pérdidas
+  // «0 tiros» sin haber visto el balón sería falso; si se vio alguno, o hay marcador en pantalla, se cuenta
+  const tiros = (k, f) => shc(k, f) || (state.data.meta?.scoreboard?.score?.length ? 0 : passCount(0, parte));
   const rows = [
-    ["Goles", full && res ? res.A : shc("A", (x) => x.outcome === "gol"), full && res ? res.B : shc("B", (x) => x.outcome === "gol"), 0, ""],
-    ["Tiros", shc("A", (x) => !x.approx), shc("B", (x) => !x.approx), 0, ""],
-    ["A puerta", shc("A", (x) => !x.approx && x.outcome !== "fuera"), shc("B", (x) => !x.approx && x.outcome !== "fuera"), 0, ""],
+    ["Goles", full && res ? res.A : tiros("A", (x) => x.outcome === "gol"), full && res ? res.B : tiros("B", (x) => x.outcome === "gol"), 0, ""],
+    ["Tiros", tiros("A", (x) => !x.approx), tiros("B", (x) => !x.approx), 0, ""],
+    ["A puerta", tiros("A", (x) => !x.approx && x.outcome !== "fuera"), tiros("B", (x) => !x.approx && x.outcome !== "fuera"), 0, ""],
     ["Media m/min", ta.mpm, tb.mpm, 0, ""],
     ["Alta int. / jugador 90'", ta.hi90, tb.hi90, 0, " m"], ["Sprints / jugador 90'", ta.spr90, tb.spr90, 1, ""],
-    ["Distancia medida", ta.dist / 1000, tb.dist / 1000, 2, " km"],
-    ["Pases", ta.passes, tb.passes, 0, ""], ["Pérdidas", ta.turn, tb.turn, 0, ""],
+    ["Distancia medida", teamKm(ta), teamKm(tb), 2, " km"],
+    ["Pases", passCount(ta.passes, parte), passCount(tb.passes, parte), 0, ""], ["Pérdidas", passCount(ta.turn, parte), passCount(tb.turn, parte), 0, ""],
     ["Anchura", ta.width, tb.width, 1, " m"], ["Profundidad", ta.depth, tb.depth, 1, " m"],
     ["A la vista (media, con datos)", ta.tracked, tb.tracked, 1, ""],
   ];
+  const clave = `${fa}-${fb}`, esp = state.espacio?.clave === clave ? state.espacio.v : spaceRow(state.data, state.match, fa, fb);
+  state.espacio = { clave, v: esp };
+  if (esp) rows.push(["Espacio", esp.A, esp.B, 0, " %"]);
+  $("spaceNote").hidden = !esp; $("spaceNote").textContent = esp?.note || "";
+  // como en el informe: la forma sale solo de los fotogramas con ≥ 3 jugadores de campo a la vista
+  const forma = ta.width != null || tb.width != null;
+  $("shapeNote").hidden = !forma;
+  $("shapeNote").textContent = forma ? shapeNote(teamName("A"), ta.shapeShare, teamName("B"), tb.shapeShare) : "";
+  // ritmo vacío: por qué (common.js: paceWhyNote)
+  const ritmo = [["A", ta], ["B", tb]].filter(([, x]) => x.paceWhy).map(([k, x]) => `${teamName(k)}: ${(window.t || String)(paceWhyNote(x.paceWhy))}`);   // el nombre no se traduce
+  $("paceNote").hidden = !ritmo.length;
+  $("paceNote").textContent = ritmo.length ? `${(window.t || String)("Sin metros por minuto, alta intensidad ni sprints.")} ${ritmo.join(" · ")}.` : "";   // cada pieza traducida: el conjunto no está en el diccionario
   // estilo de juego (partido completo): solo con datos de posición, no con pases/pérdidas aún ruidosos
   const TS = state.data.team_style || {}, RL = state.data.roles || {};
   const whole = fa <= 1 && fb >= (state.data.meta?.frames || 0) - 2;
-  if (whole && TS.A && TS.B) {
+  const reparto = possessionShare(state.data.possession, state.data.tracks), duda = teamsDoubtful(state.data.meta, state.match);
+  $("styleNote").hidden = !(whole && TS.A && TS.B);
+  $("styleNote").textContent = styleNote(reparto, duda);
+  if (whole && TS.A && TS.B && styleShown(reparto, duda)) {
     rows.push(["Dominio territorial", TS.A.field_tilt_pct, TS.B.field_tilt_pct, 0, " %"],
       ["Entradas últ. tercio", TS.A.final_third_entries, TS.B.final_third_entries, 0, ""],
       ["Entradas al área", TS.A.box_entries, TS.B.box_entries, 0, ""],
@@ -726,8 +1762,8 @@ function drawPlayersTable() {
   // un mismo jugador en varios tramos: si su dorsal se confirmó (o el entrenador le puso nombre), una sola fila
   const idOf = (t) => {
     if (state.match?.players?.[t.label]) return `${t.team}|${state.match.players[t.label]}`;
-    const sure = (t.pseg || []).filter((sg) => sg[2] && sg[3]);
-    return sure.length ? `${t.team}|${sure[0][2]}` : null;
+    const name=nombreGlobal(t);
+    return name && t.pseg?.some(sg=>sg[3]) ? `${t.team}|${name}` : null;
   };
   const groups = new Map(), rows = [];
   d.tracks.forEach((t, i) => {
@@ -756,9 +1792,9 @@ function drawPlayersTable() {
   const { key, dir } = state.sort;
   rows.sort((x, y) => (key === "label" ? x.label.localeCompare(y.label, "es", { numeric: true }) : x[key] - y[key]) * dir);
   $("playersTable").querySelector("tbody").innerHTML = rows.map((r) => `
-    <tr data-i="${r.i}" class="${r.i === state.selected ? "sel" : ""} ${r.s ? "" : "off"}">
-      <td><span class="team-dot" style="display:inline-block;margin-right:6px;background:${colorOf(r.t)}"></span>${esc(r.label)}${r.s && r.secs ? `<span class="small muted" title="Tiempo con posición medida: las cifras de la fila cuentan solo ese tiempo"> · ${Math.max(1, Math.round(r.secs / 60))} min medidos</span>` : ""}</td>
-      <td>${r.s ? fmt(r.distance) : "—"}</td><td>${r.s && r.mpm >= 0 ? fmt(r.mpm) : "—"}</td>
+    <tr data-i="${r.i}" tabindex="0" data-pulsa aria-selected="${r.i === state.selected}" class="${r.i === state.selected ? "sel" : ""} ${r.s ? "" : "off"}">
+      <td><span class="team-dot" style="display:inline-block;margin-right:6px;background:${colorOf(r.t)}"></span>${esc(r.label)}${pistaEnRevision(r.t,state.match?.players)?' <span class="small muted">· Identidad por revisar</span>':""}${r.s && r.secs ? `<span class="small muted" title="Tiempo con posición medida: las cifras de la fila cuentan solo ese tiempo"> · ${Math.max(1, Math.round(r.secs / 60))} min medidos</span>` : ""}</td>
+      <td>${r.s ? fmt(r.distance) : "—"}</td><td>${r.s && r.mpm >= 0 ? fmt(r.mpm) : r.s ? `<span title="${MPM_WHY}">—</span>` : "—"}</td>
       <td>${r.s ? fmt(r.hi) : "—"}</td><td>${r.s && r.top >= 0 ? fmt(r.top, 1) : "—"}</td>
       <td>${r.s && r.attempts ? `${r.passes}/${r.attempts}` : "—"}</td>
     </tr>`).join("") || `<tr><td colspan="6" class="table-empty">No hay jugadores disponibles para este partido.</td></tr>`;
@@ -774,7 +1810,7 @@ function drawEvents() {
   const list = evs.filter((e) => state.filter === "all" || e.type === state.filter).reverse();
   $("eventsList").innerHTML = list.length ? list.map((e) => {
     const s = d.tracks[e.src], t = d.tracks[e.dst];
-    return `<div class="event" data-frame="${e.frame}">
+    return `<div class="event" tabindex="0" data-pulsa data-frame="${e.frame}">
       <span class="mono small muted" title="vídeo ${mmss(e.t)}">${clockOr(state.data?.meta, e.t)}</span>
       <span class="badge ${e.type}">${e.type === "pass" ? "pase" : "pérdida"}</span>
       <span class="who"><i style="background:${colorOf(s)}"></i>${esc(nameOf(s))} <svg class="icon event-arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h12m-4-4 4 4-4 4"/></svg> <span style="color:${colorOf(t)}">${esc(nameOf(t))}</span></span>
@@ -785,7 +1821,7 @@ function drawEvents() {
 // ---------- momentos tácticos ----------
 const labelIndex = () => (state._li ??= new Map(state.data.tracks.map((t, i) => [t.label, i])));
 const nameOfLabel = (l) => {
-  const ti = labelIndex().get(l), pn = ti != null ? state.data.tracks[ti].pname : null;
+  const ti = labelIndex().get(l), pn = ti != null ? nombreGlobal(state.data.tracks[ti]) : null;
   if (state.match?.players?.[l] || pn) return state.match?.players?.[l] || pn;
   if (!state.unstable) return playerName(state.match, l);
   // sin identidad estable no tiene sentido "B3391": se nombra por equipo (o árbitro)
@@ -820,9 +1856,12 @@ function drawMoments() {
     list = Object.values(byType).flat().sort((a, b) => a.t - b.t);
   }
   const more = full.length - list.length;
-  $("momList").innerHTML = (list.length ? `${more > 0 ? `<p class="small muted mom-more">Mostrando los ${list.length} más claros (hasta ${LIMIT} por tipo). <button class="btn sm ghost" id="momAll">Ver los ${full.length}</button></p>` : ""}` + list.map((m) => {
+  // M-10: cuántos ha revisado; sus votos son la única medida de si estos avisos sirven
+  const revisados = all.filter((m) => fb[m.id] === "ok" || fb[m.id] === "ko").length;
+  const aviso = all.length ? `<p class="small muted mom-votos">Revisados ${revisados} de ${all.length}. Marca cada momento como correcto o descártalo: así se sabe qué avisos sirven.</p>` : "";
+  $("momList").innerHTML = aviso + (list.length ? `${more > 0 ? `<p class="small muted mom-more">Mostrando los ${list.length} más claros (hasta ${LIMIT} por tipo). <button class="btn sm ghost" id="momAll">Ver los ${full.length}</button></p>` : ""}` + list.map((m) => {
     const f = fb[m.id];
-    return `<div class="moment ${state.mom.active === m.id ? "active" : ""} ${f === "ko" ? "dismissed" : ""}" data-mid="${esc(m.id)}">
+    return `<div tabindex="0" data-pulsa class="moment ${state.mom.active === m.id ? "active" : ""} ${f === "ko" ? "dismissed" : ""}" data-mid="${esc(m.id)}">
       <span class="t" title="vídeo ${mmss(m.t)}">${clockOr(state.data?.meta, m.t)}</span>
       <div><div class="h"><i style="background:${teamInfo(state.match, m.team).color}"></i>${MOMENT_TYPES[m.type]?.title || m.type}
         <span class="k ${m.kind}">${m.kind}</span><span class="muted small" style="font-weight:400">${esc(teamInfo(state.match, m.team).name)}</span></div>
@@ -861,9 +1900,35 @@ function validShare(m) {
   return g * (m.camera_position?.kept_share ?? 1);
 }
 
+// «Revisa en 2 minutos»: con vídeo amateur, lo que el análisis no puede decidir solo (equipo de cada jugador,
+// dorsales repetidos). Se puede cerrar; se recuerda por partido.
+async function showReviewCard() {
+  const el = $("reviewCard"), key = `pizarra.review.${state.id}`;
+  try { if (localStorage.getItem(key) === "1") return; } catch { /* */ }
+  const ts = state.data.tracks || [];
+  const dorsal = ts.filter((t) => t.pname_src === "dorsal").length;
+  if (!state.unstable && !dorsal) return;                       // partido profesional o sin dudas: no hace falta
+  const id = encodeURIComponent(state.id), hechos = Object.keys(state.match.track_roles || {}).length;
+  const pista = await fetch(`data/${id}_pista_equipos.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const nPista = pista ? Object.keys(pista).length : 0;
+  el.innerHTML = `<button class="x" title="Cerrar" aria-label="Cerrar">×</button><b>Revisa en 2 minutos</b> para que las cifras por jugador sean fiables:
+    <ol><li><a href="equipos.html?id=${id}">Equipos</a>: un clic en cada jugador que esté en el equipo equivocado (o sea portero o árbitro).${hechos ? ` <span class="done">✓ ${hechos} corregidos</span>` : nPista ? ` <span class="pista-n">${nPista} con propuesta</span>` : ""}</li>
+    ${dorsal ? `<li><a href="informe.html?id=${id}">Informe</a>: los «(?)» son el mismo dorsal leído en dos jugadores a la vez; haz clic y corrige el nombre.</li>` : ""}</ol>`;
+  el.hidden = false;
+  el.querySelector(".x").onclick = () => { el.hidden = true; try { localStorage.setItem(key, "1"); } catch { /* */ } };
+}
+
 // Aviso si las líneas del campo proyectadas no caen sobre las reales: posiciones y distancias no fiables
 function showCalibWarning(c) {
   const el = $("calibWarn");
+  const enc = state.data.meta.encuadre;
+  if (enc?.cercano) {
+    // plano cercano (móvil en la banda, cámara a ras de campo): no se ven las líneas ni a la mayoría de jugadores
+    el.className = "calib-warn bad";
+    el.innerHTML = `<span><b>Este vídeo está grabado demasiado cerca del juego</b> (cámara en mano o a ras de campo): no se ven las líneas del campo ni a la mayoría de jugadores, así que las posiciones, distancias y fases no son fiables. Para analizar un partido, graba desde un punto alto (grada, trípode de 4–6 m o cámara tipo Veo) con el campo entero o media parte a la vista.</span>`;
+    el.hidden = false;
+    return;
+  }
   const g = state.data.meta.calibration_gate;
   const share = validShare(state.data.meta);
   const partial = share != null && share < 0.85;
@@ -871,9 +1936,12 @@ function showCalibWarning(c) {
   const pct = Math.round(100 * (c?.score || 0));
   el.className = `calib-warn ${c?.label === "mala" || (share != null && share < 0.5) ? "bad" : ""}`;
   const what = partial
-    ? `<b>El ${Math.round(100 * share)} % del vídeo supera el control automático de calibración.</b> En el resto no se muestran posiciones ni se cuentan métricas (mejor un hueco que un dato falso).`
+    ? `<b>El campo solo está bien situado en el ${Math.round(100 * share)} % del vídeo.</b> En el resto no se muestran posiciones ni se cuentan métricas (mejor un hueco que un dato falso).`
     : `<b>La calibración del campo parece ${c.label}</b>: solo el ${pct} % de las líneas proyectadas coincide con las del césped. Las posiciones, distancias, velocidades y fases pueden no ser fiables.`;
-  el.innerHTML = `<span>${what} Marca unos puntos en los fotogramas que se proponen para mejorarla.</span>
+  const tip = share != null && share < 0.3
+    ? " Si casi no se ven líneas (cámara baja o muy cerca del juego), marcar puntos no basta: para el próximo partido graba desde un punto alto (grada o trípode de 4–6 m) con media parte del campo a la vista."
+    : "";
+  el.innerHTML = `<span>${what} Marca unos puntos en los fotogramas que se proponen para mejorarla.${tip}</span>
     <a class="btn sm primary" href="calibrar.html?id=${encodeURIComponent(state.id)}${c?.worst?.length ? `&frames=${c.worst.join(",")}` : ""}">Calibrar el campo</a>`;
   el.hidden = false;
 }
@@ -903,7 +1971,7 @@ function drawExportMeta() {
     ["Procesado", `${mmss(m.processing_seconds)} · ${fmt(m.processing_fps, 1)} fps · ${String(m.device).toUpperCase()}`],
     ["Homografía válida", `${fmt(100 * m.homography_coverage)} % de frames`],
     ["Balón", m.ball_located_pct != null
-      ? `situado en el ${fmt(m.ball_located_pct, 1)} % de los fotogramas (medido ${fmt(m.ball_measured_pct, 1)} %, el resto interpolado en huecos cortos)`
+      ? `detectado en vídeo en el ${fmt(m.ball_measured_pct, 1)} % de los fotogramas · situado en el campo en el ${fmt(m.ball_located_pct, 1)} % (incluye interpolación)`
       : `detectado en el ${fmt(100 * m.ball_detection_coverage)} % de los fotogramas analizados`],
     ["Cortes de cámara", m.camera_cuts.length ? fmt(m.camera_cuts.length) : "ninguno"],
     ["Campo", `${m.pitch_m[0]} × ${m.pitch_m[1]} m`],
@@ -924,8 +1992,8 @@ function exportData(kind) {
   const d = state.data;
   const [fa, fb] = windowFrames();
   let name, body, type = "text/csv";
-  const csv = (rows) => "﻿" + rows.map((r) => r.map((v) => (v == null ? "" : typeof v === "number" ? +v.toFixed(3) : `"${String(v).replace(/"/g, '""')}"`)).join(";")).join("\n");
-  const team = (t) => (t.role === "referee" ? "Árbitro" : teamName(t.team));
+  const tr = (s) => (window.t ? window.t(s) : s), csv = ([cab, ...filas]) => Coach.csv([cab.map((x) => (window.PIZARRA_LANG === "en" && { de: "from", a: "to" }[x]) || tr(x)), ...filas]);   // cabecera en el idioma de la interfaz
+  const team = (t) => (t.role === "referee" ? tr("Árbitro") : teamName(t.team));
   if (kind === "players") {
     name = `pizarra_${state.id}_jugadores.csv`;
     body = csv([["jugador", "etiqueta", "equipo", "rol", "distancia_m", "m_por_min", "alta_intensidad_m", "sprints", "punta_kmh", "toques", "pases_completados", "pases_intentados"],
@@ -935,24 +2003,29 @@ function exportData(kind) {
     const rows = [["equipo", "dibujo", "puesto", "jugador", "minutos", "distancia_m", "m_por_min", "m_por_min_con_balon", "m_por_min_sin_balon", "alta_intensidad_m", "sprints", "punta_kmh", "m_min_0_15", "m_min_15_30", "m_min_30_45", "m_min_45_60", "m_min_60_75", "m_min_75_90"]];
     for (const k of ["A", "B"]) {
       const r = d.roles?.[k]; if (!r?.available) continue;
-      for (const x of r.roles) rows.push([teamName(k), r.formation, x.name, roleNameOf(k, x.name), x.minutes, x.distance_m, x.m_per_min, x.m_per_min_in, x.m_per_min_out, x.high_intensity_m, x.sprints, x.top_speed_kmh, ...Array.from({ length: 6 }, (_, i) => x.m_per_min_by_15?.[i] ?? null)]);
+      for (const x of r.roles) rows.push([teamName(k), r.formation, tr(x.name), roleNameOf(k, x.name), x.minutes, x.distance_m, x.m_per_min, x.m_per_min_in, x.m_per_min_out, x.high_intensity_m, x.sprints, x.top_speed_kmh, ...Array.from({ length: 6 }, (_, i) => x.m_per_min_by_15?.[i] ?? null)]);
     }
     body = csv(rows);
   } else if (kind === "events") {
     name = `pizarra_${state.id}_eventos.csv`;
     body = csv([["minuto_video", "segundo_video", "minuto_partido", "tipo", "de", "a", "equipo"], ...d.events.map((e) => {
       const mc = matchClock(d.meta, e.t);
-      return [mmss(e.t), e.t, mc == null ? "" : mmss(mc), e.type === "pass" ? "pase" : "pérdida", nameOf(d.tracks[e.src]), nameOf(d.tracks[e.dst]), teamName(e.team)];
+      return [mmss(e.t), e.t, mc == null ? "" : mmss(mc), tr(e.type === "pass" ? "pase" : "pérdida"), nameOf(d.tracks[e.src]), nameOf(d.tracks[e.dst]), teamName(e.team)];
     })]);
   } else if (kind === "tracks") {
     name = `pizarra_${state.id}_trayectorias.csv`;
-    const rows = [["frame", "segundo", "jugador", "equipo", "rol", "x_m", "y_m", "velocidad_kmh"]];
+    const rows = [["frame", "segundo", "jugador", "equipo", "rol", "x_m", "y_m", "velocidad_kmh", "origen"]];
+    const estimada = tr("estimada"), medida = tr("medida");
     for (const t of d.tracks) for (let k = 0; k < t.x.length; k++) if (t.x[k] != null)
-      rows.push([t.f0 + k, (t.f0 + k) / state.fps, nameOf(t), team(t), t.role, t.x[k], t.y[k], t.v[k]]);
+      rows.push([t.f0 + k, (t.f0 + k) / state.fps, nameOf(t), team(t), t.role, t.x[k], t.y[k], t.v[k], isEst(t, t.f0 + k) ? estimada : medida]);
     body = csv(rows);
   } else {
     name = `pizarra_${state.id}.json`; type = "application/json"; body = JSON.stringify({ match: state.match, ...d });
   }
+  downloadText(name, type, body);
+}
+
+function downloadText(name, type, body) {
   if (window.pywebview?.api?.save_text) {                     // en la app de Mac la descarga de un blob no hace nada
     window.pywebview.api.save_text(name, body).then((r) => toast(r.ok ? `Guardado en Descargas: ${name}` : `No se pudo guardar: ${r.error}`, 5000));
     return;
@@ -968,12 +2041,13 @@ function renderAll(force = false) {
   if (!state.data) return;
   if (!force && state.frame === state.lastDrawn) return;
   state.lastDrawn = state.frame;
+  state.quality?.(force);
   const mc = matchClock(state.data?.meta, state.frame / state.fps);
   $("timeLabel").textContent = `${mmss(state.frame / state.fps)} / ${mmss(state.n / state.fps)}` +
     (mc == null ? "" : ` · min ${mmss(mc)}`);
   const [fa, fb] = windowFrames();
   $("rangeLabel").textContent = `${mmss(fa / state.fps)}–${mmss(fb / state.fps)}`;
-  const pa = possessionPct(0, fb);
+  const ps = possessionStats(0, fb), pa = ps.pct;
   // resultado leído del marcador de la retransmisión en este instante (A a la izquierda, B a la derecha)
   const sb = state.data.meta?.scoreboard, sl = sb?.score || [];
   if (sl.length) {
@@ -984,7 +2058,7 @@ function renderAll(force = false) {
     const r = state.match.result;
     $("mhPoss").innerHTML = `<div class="big">${r.A} – ${r.B}</div><div class="lbl">resultado final${pa != null ? ` · posesión ${fmt(pa)}–${fmt(100 - pa)} %` : ""}</div>`;
   } else {
-    $("mhPoss").innerHTML = `<div class="big">${pa != null ? `${fmt(pa)} – ${fmt(100 - pa)}` : "—"}</div><div class="lbl">posesión %</div>`;
+    $("mhPoss").innerHTML = `<div class="big">${pa != null ? `${fmt(pa)} – ${fmt(100 - pa)}` : "—"}</div><div class="lbl">posesión %${pa != null ? ` ${possessionNote(ps.assigned / ps.frames)}` : ""}</div>`;
   }
   drawOverlay(); drawMinimap(); drawTimeline(); drawPlayer();
   if (activeTab === "overview") drawOverview();
@@ -1062,11 +2136,12 @@ function drawPhases() {
   const head = f.metrica === "tiempo_total" ? `<b>${mm(total)}</b> en total · ${items.length} tramos`
     : f.metrica === "conteo" ? `<b>${items.length}</b>` : `${items.length} resultados`;
   $("askAnswer").hidden = !f.explicacion && f.metrica === "lista";
-  $("askAnswer").innerHTML = `<div class="ans-main">${head}</div>${f.explicacion ? `<div class="small muted">He entendido: ${esc(f.explicacion)}${state.phTranslator ? ` <span class="faint">(${esc(state.phTranslator)})</span>` : ""}</div>` : ""}`;
+  const entendido = window.PIZARRA_LANG === "en" && window.PIZARRA_FILTRO_EN && / de /.test(f.explicacion) ? window.PIZARRA_FILTRO_EN(f, teamName) : f.explicacion;
+  $("askAnswer").innerHTML = `<div class="ans-main">${head}</div>${f.explicacion ? `<div class="small muted">He entendido: ${esc(entendido)}${state.phTranslator ? ` <span class="faint">(${esc(state.phTranslator)})</span>` : ""}</div>` : ""}`;
   const shown = f.limite ? items.slice(0, f.limite) : items.slice(0, 300);
   $("phList").innerHTML = shown.length ? shown.map((x) => {
     const t = teamInfo(state.match, x.team);
-    return `<div class="moment ph" data-f="${x.start}">
+    return `<div tabindex="0" data-pulsa class="moment ph" data-f="${x.start}">
       <span class="t" title="vídeo ${mmss(x.t)}">${clockOr(state.data?.meta, x.t)}</span>
       <div><div class="h"><i style="background:${t.ui}"></i>${esc(TYPE_TITLES[x.type] || x.type)}
         ${x.outcome ? `<span class="k ${x.outcome === "area" ? "acierto" : x.outcome === "perdida" ? "fallo" : ""}">${esc(PHASE_OUTCOMES[x.outcome] || "")}</span>` : ""}
@@ -1110,6 +2185,7 @@ const frameFromTime = (t) => Math.max(0, Math.min(state.n - 1, Math.floor(t * st
 
 // ---------- narración automática (inglés): pista de audio aparte, sincronizada con el vídeo ----------
 async function setupVoice() {
+  if (state.match?.commentary === false) return;                              // el servidor sabe si hay narración
   const base = `data/${encodeURIComponent(state.id)}_commentary_en`;
   try { state.voice = await api(`${base}.json`); } catch { return; }          // partido sin narración: no hay botón
   const audio = new Audio(`${base}.m4a`); audio.preload = "none";
@@ -1163,6 +2239,19 @@ async function saveMatch(fields) {
   });
 }
 
+// Nombres puestos a mano que, al volver a analizar, no encontraron a su jugador: se avisa hasta que se recolocan
+function showLostNames() {
+  const el = $("lostNames"), puestos = new Set(Object.values(state.match.players || {}));
+  const lost = [...new Set(Object.values(state.match.players_lost || {}))].filter((x) => x && !puestos.has(x));
+  el.hidden = !lost.length;
+  if (!lost.length) return;
+  el.innerHTML = `<span><b>Nombres por recolocar:</b> <span data-no-i18n>${lost.map(esc).join(", ")}</span>. <span>Al volver a analizar no se encontró a su jugador. Selecciónalo en el vídeo o en la tabla y pulsa «Nombre».</span></span><button class="btn sm">Descartar</button>`;
+  el.querySelector("button").onclick = async () => {
+    if (!confirm("¿Descartar estos nombres? No se podrán recuperar.")) return;
+    try { await saveMatch({ players_lost: {} }); showLostNames(); } catch (e) { toast(`No se pudo guardar: ${e.message}`); }
+  };
+}
+
 // ---------- eventos de UI ----------
 function bindUI() {
   $("playBtn").onclick = () => (video.paused ? video.play() : video.pause());
@@ -1174,6 +2263,11 @@ function bindUI() {
   document.querySelectorAll("[data-toggle]").forEach((b) => (b.onclick = () => {
     const k = b.dataset.toggle; state.toggles[k] = !state.toggles[k]; b.classList.toggle("on", state.toggles[k]); b.setAttribute("aria-pressed", String(state.toggles[k])); renderAll(true);
   }));
+  $("timeline").onkeydown = (e) => {                       // como cualquier barra: saltos grandes, principio y final
+    const salto = { PageUp: -60, PageDown: 60 }[e.key];
+    if (salto) seekFrame(state.frame + salto * state.fps); else if (e.key === "Home") seekFrame(0); else if (e.key === "End") seekFrame(state.n - 1); else return;
+    e.preventDefault(); video.pause();
+  };
   $("timeline").onclick = (e) => {
     const r = e.currentTarget.getBoundingClientRect(), pad = 8;
     seekFrame(Math.round(((e.clientX - r.left - pad) / (r.width - 2 * pad)) * (state.n - 1)));
@@ -1189,7 +2283,7 @@ function bindUI() {
         if (dd < bd) { bd = dd; best = ti; }
       }
     }
-    if (best != null) select(best);
+    if (best != null) { if ($("idReview").open) video.pause(); select(best); }
     else if (video.paused) video.play();
     else video.pause();
   };
@@ -1248,7 +2342,7 @@ function bindUI() {
     if (dup) { delete players[dup[0]]; delete refs[dup[0]]; }   // un nombre, un jugador: se mueve, no se duplica
     if (v) { players[t.label] = v; const r = refBox(state.selected); if (r) refs[t.label] = r; }
     else { delete players[t.label]; delete refs[t.label]; }
-    try { await saveMatch({ players, players_ref: refs }); toast(v ? `Guardado: ${t.label} → ${v}` : "Nombre quitado"); }
+    try { await saveMatch({ players, players_ref: refs }); showLostNames(); toast(v ? `Guardado: ${t.label} → ${v}` : "Nombre quitado"); }
     catch (err) { toast(`No se pudo guardar: ${err.message}`); }
     closeRename();
   };
@@ -1257,7 +2351,8 @@ function bindUI() {
   const profForm = $("profForm");
   const sameProf = (a, b) => a && b && a.format === b.format && a.age_group === b.age_group
     && (a.line_color || "white") === (b.line_color || "white") && (a.layout || "own") === (b.layout || "own")
-    && Math.abs((a.centre_radius ?? 0) - (b.centre_radius ?? 0)) < 0.01 && Math.abs(a.length - b.length) < 0.01 && Math.abs(a.width - b.width) < 0.01;
+    && (a.centre_radius == null || b.centre_radius == null || Math.abs(a.centre_radius - b.centre_radius) < 0.01)   // sin poner = el del formato
+    && Math.abs(a.length - b.length) < 0.01 && Math.abs(a.width - b.width) < 0.01;
   const fillProf = () => {
     const used = state.data?.meta?.profile || { format: "f11", age_group: "adult", length: 105, width: 68 };
     const p = state.match.profile || used;
@@ -1284,7 +2379,7 @@ function bindUI() {
     profForm.querySelector('[name="centre_radius"]').value = t[2];
   };
   $("profReanalyze").onclick = async () => {
-    if (!confirm("Volver a analizar el partido completo con este campo. Tarda tanto como el análisis original (≈ 2 h por partido). ¿Seguir?")) return;
+    if (!confirm("Volver a analizar el partido completo con este campo. Tarda tanto como el análisis original. ¿Seguir?")) return;
     try { await api(`/api/matches/${encodeURIComponent(state.id)}/reanalyze`, { method: "POST" }); toast("En cola para volver a analizar"); location.href = "index.html"; }
     catch (err) { toast(`No se pudo: ${err.message}`); }
   };
@@ -1371,7 +2466,7 @@ function bindUI() {
     const row = e.target.closest(".moment.ph"); if (row) { seekFrame(Math.max(0, +row.dataset.f - Math.round(2 * state.fps))); video.play(); }
   });
   document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === b); x.setAttribute("aria-selected", x === b); });
     activeTab = b.dataset.tab;
     document.querySelectorAll(".tab-panel").forEach((p) => (p.hidden = p.id !== `tab-${activeTab}`));
     renderAll(true);
@@ -1413,14 +2508,17 @@ function bindUI() {
     drawMoments();
   };
   $("eventsList").onclick = (e) => { const el = e.target.closest(".event"); if (el) seekFrame(+el.dataset.frame - Math.round(state.fps)); };
+  document.querySelectorAll("#playersTable th").forEach((th) => { th.tabIndex = 0; th.dataset.pulsa = ""; });
   $("playersTable").onclick = (e) => {
     const th = e.target.closest("th");
-    if (th) { const k = th.dataset.sort; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : k === "label" ? 1 : -1 }; return renderAll(true); }
+    if (th) { const k = th.dataset.sort; state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : k === "label" ? 1 : -1 };
+      document.querySelectorAll("#playersTable th").forEach((x) => (x === th ? x.setAttribute("aria-sort", state.sort.dir > 0 ? "ascending" : "descending") : x.removeAttribute("aria-sort"))); return renderAll(true); }
     const tr = e.target.closest("tr[data-i]"); if (tr) select(+tr.dataset.i);
   };
   document.querySelectorAll("[data-export]").forEach((b) => (b.onclick = () => exportData(b.dataset.export)));
   window.addEventListener("keydown", (e) => {
-    if (e.target.matches("input, select, textarea")) return;
+    if ($("passReview").open || e.target.matches("input, select, textarea")) return;
+    if (e.code === "Space" && e.target.closest("button, a, summary, [data-pulsa]")) return;   // con un botón elegido, la barra lo pulsa
     if (e.code === "Space") { e.preventDefault(); video.paused ? video.play() : video.pause(); }
     else if (e.code === "ArrowRight") { e.preventDefault(); video.pause(); seekFrame(state.frame + (e.shiftKey ? state.fps : 1)); }
     else if (e.code === "ArrowLeft") { e.preventDefault(); video.pause(); seekFrame(state.frame - (e.shiftKey ? state.fps : 1)); }
@@ -1433,18 +2531,20 @@ function bindUI() {
   if (!state.id) { location.href = "index.html"; return; }
   try {
     state.match = await api(`/api/matches/${encodeURIComponent(state.id)}`);
-  } catch {
-    document.querySelector(".layout").innerHTML = `<div class="card" style="padding:24px">No se encontró el partido. <a href="index.html">Volver a la biblioteca</a></div>`;
-    return;
-  }
+  } catch (e) { noAbre(e); return; }
   const A = teamInfo(state.match, "A"), B = teamInfo(state.match, "B");
   renderTopbar("match", [{ text: "Partidos", href: "index.html" }, { text: `${A.name} – ${B.name}` }]);
-  $("navExtra").innerHTML = `<a class="active" href="partido.html?id=${encodeURIComponent(state.id)}">Análisis</a><a href="calibrar.html?id=${encodeURIComponent(state.id)}">Calibrar</a><a href="informe.html?id=${encodeURIComponent(state.id)}">Informe</a>`;
+  matchNav(state.id, "partido");
   applyTeams();
   if (state.match.status !== "ready") {
     // si ya había un análisis anterior (se está volviendo a analizar), se muestra con un aviso
     const prev = await fetch(`data/${encodeURIComponent(state.id)}.json`, { method: "HEAD" }).then((r) => r.ok).catch(() => false);
     if (!prev || state.match.status === "error") {
+      if (state.match.status === "error") {
+        document.querySelector(".layout").innerHTML = `<div class="card" style="padding:24px"><p style="margin:0 0 14px"><b>Este partido no tiene datos.</b> ${esc(state.match.error || "El análisis no terminó.")}</p>
+          ${state.match.needs_calibration ? `<a class="btn primary" href="calibrar.html?id=${encodeURIComponent(state.id)}">Calibrar campo</a> ` : ""}<a class="btn" href="index.html">Volver a la biblioteca</a></div>`;
+        return;
+      }
       document.querySelector(".layout").innerHTML = `<div class="card" style="padding:24px">Este partido todavía se está analizando (${fmt(100 * (state.match.progress || 0))} %). <a href="index.html">Volver a la biblioteca</a></div>`;
       return;
     }
@@ -1454,15 +2554,32 @@ function bindUI() {
     document.querySelector(".layout").before(note);
   }
   bindUI();
-  state.data = expandTracks(await api(`data/${encodeURIComponent(state.id)}.json`));
+  state.data = applyTrackRoles(expandTracks(await api(`data/${encodeURIComponent(state.id)}.json`)), state.match);
   setPitchProfile(state.data.meta.profile || state.match.profile);   // medidas del campo de este partido
   showCalibWarning(state.data.meta.calibration_check);
+  if (teamsDoubtful(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${teamsNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
+  showReviewCard(); showLostNames();
   for (const k of ["distance", "mpm", "hi", "top", "passes"]) {        // cifras por jugador: en pruebas
     const th = document.querySelector(`#playersTable th[data-sort="${k}"]`);
     if (th && !th.querySelector(".beta-tag")) th.insertAdjacentHTML("beforeend", betaTag("player", state.data.meta));
   }
   state.fillProf?.();
-  fillBoxGaps(state.data.boxes);
+  minimap.style.aspectRatio = PITCH.L+" / "+PITCH.W;
+  state.rawBoxes = state.data.boxes.slice();
+  $("liveEstimates").onchange = drawMinimap;
+  state.quality = montarCobertura(state, video, seekFrame, mmss);
+  const cuaderno = await Notas.cargar([state.match]).catch((e) => { toast(`No se pudo leer el cuaderno: ${e.message}`, 6000); return null; });
+  const votos = (cuaderno && (cuaderno.reviews[state.id] ||= {})) || {};
+  if (Coach.votosRecolocados(votos, passSamples(state.data).map((p) => ({ key: p.key, frame: p.e.frame })), 0.5 * state.data.meta.fps))
+    Notas.guardar({ reviews: { [state.id]: votos } });
+  const recontar = () => { Coach.aplicarRevision(state.data, cuaderno, state.id); $("reviewedNote").textContent = Coach.textoRevision(state.data.revision); };
+  recontar();
+  setupPassReview(state, video, nameAt, mmss, votos, () => { recontar(); state.refreshReview?.(); renderAll(true); });
+  const {boxes,tracks,meta}=state.data;
+  state.liveIndex=new Map(tracks.map((t,i)=>[t,i]));
+  state.continuity=continuidad(boxes,tracks,meta.fps);
+  fillBoxGaps(boxes); // Solo recuadros sin posición de campo.
+  for(const [f,row] of state.continuity.extra) boxes[f]=[...(boxes[f]||[]),...row];
   initFixes();
   // Con cámara que se mueve o que solo ve medio campo, un jugador que sale de plano vuelve con otro identificador:
   // las cifras por equipo son fiables, las de cada identificador no. Se adapta la interfaz.
@@ -1478,12 +2595,37 @@ function bindUI() {
   video.src = `data/${encodeURIComponent(state.id)}.mp4`;
   await new Promise((res) => video.addEventListener("loadeddata", res, { once: true }));
   $("loading").hidden = true;
+  setupCalibrationReview();
+  setupIdentityReview();
   drawExportMeta();
   setupMoments();
   setupVoice();
+  setupTramos();
   renderAll(true);
+  // enlace directo desde el informe («(?)»): ?j=<etiqueta> selecciona ese jugador y salta a su primera aparición
+  const j = qs("j");
+  if (j) {
+    const i = state.data.tracks.findIndex((t) => t.label === j);
+    if (i >= 0) {
+      const track=state.data.tracks[i];
+      select(i);
+      let frame=track.f0 || 0;
+      if (qs("review")==="1") {
+        video.pause();
+        $("idReview").open=true;
+        const segment=track.pseg?.find(s=>s[2] && s[2]!==track.pname && s[3]);
+        if (segment) frame+=segment[0];
+        const detected=state.rawBoxes.findIndex((a,f)=>f>=frame && a?.some(b=>b[0]===i));
+        if (detected>=0) frame=detected;
+      }
+      seekFrame(frame);
+    }
+  }
+  // enlace a un momento (jugadas clave del informe): ?t=<segundos del vídeo>
+  const ts = Number(qs("t"));
+  if (!j && qs("t") != null && Number.isFinite(ts)) seekFrame(Math.max(0, Math.min(state.n - 1, Math.round(ts * state.fps))));
   loop();
-})();
+})().catch((e) => { if (state.data) throw e; noAbre(e); });      // con los datos ya puestos, un fallo suelto no borra la página
 
 // ---------- correcciones de 1 minuto: «¿es el mismo jugador?» ----------
 // Un jugador que se pierde un momento vuelve con otra etiqueta. Se proponen las parejas dudosas (mismo equipo, una
@@ -1592,14 +2734,16 @@ function initFixes() {
   $("fixClose").onclick = () => { box.hidden = true; label(); };
   $("fixSkip").onclick = () => { k++; show(); };
   $("fixNo").onclick = async () => {
-    const { u, w } = list[k];
-    try { await saveMatch({ fix_no: [...(state.match.fix_no || []), `${u.t.label}|${w.t.label}`] }); } catch { /* */ }
-    k++; show();
+    const { u, w } = list[k], par = `${u.t.label}|${w.t.label}`, rf = refsOf(list[k]);
+    // con los dos recuadros, la respuesta vale también después de volver a analizar
+    const ref = { ...(state.match.fix_no_ref || {}) }; if (rf.a && rf.b) ref[par] = [rf.a, rf.b];
+    try { await saveMatch({ fix_no: [...(state.match.fix_no || []), par], fix_no_ref: ref }); k++; show(); }
+    catch (err) { toast(`No se pudo guardar: ${err.message}`); }
   };
   $("fixYes").onclick = async () => {
     const { u, w } = list[k];
     const players = { ...(state.match.players || {}) }, refs = { ...(state.match.players_ref || {}) };
-    const name = players[u.t.label] || players[w.t.label] || u.t.pname || w.t.pname || `Jugador ${u.t.label}`;
+    const name = players[u.t.label] || players[w.t.label] || nombreGlobal(u.t) || nombreGlobal(w.t) || `Jugador ${u.t.label}`;
     for (const [t, i, f] of [[u.t, u.i, u.e], [w.t, w.i, w.s]]) {
       players[t.label] = name;
       const r = boxOf(i, f); if (r) refs[t.label] = r;

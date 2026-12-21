@@ -53,6 +53,9 @@ originales (414 MB) solo hacen falta para generar los Core ML y se pueden borrar
 | MLX 0.32 + mlx-vlm 0.8 | Ejecuta Qwen en el Mac | MIT | 234 + 43 MB | PyPI | aviso |
 | Google Chrome | Genera el PDF del informe (si no está, se usa la impresión) / report PDF | propietaria (del usuario) | — | ya instalado por el usuario | no se distribuye |
 
+| WASB-SBDT (código del modelo HRNet, `analytics/wasb_hrnet.py`) | Segunda opinión para el balón en los huecos / ball second opinion | MIT (NTT Communications, aviso incluido) | <1 MB | github.com/nttcom/WASB-SBDT | aviso MIT |
+| Pesos de WASB para fútbol (`wasb_soccer_best.pth.tar`) | Idem | **No comercial**: entrenados con ISSIA («available for non-commercial research in video signal processing only», pspagnolo.jimdofree.com/download) | 6 MB | Google Drive del repositorio | **No se distribuyen**; solo pruebas internas con los pesos en `models/`. Para usarlo de verdad: reentrenar WASB con datos propios o con licencia abierta |
+
 ## 4. No forma parte de la app · Not part of the app
 
 | Componente | Uso | Licencia | Por qué no va / Why it's out |

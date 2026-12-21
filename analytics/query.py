@@ -91,6 +91,18 @@ def list_matches(status: str | None = "ready") -> list[dict]:
     return out
 
 
+def _minutos(mid: str, team: str, t: dict) -> float:
+    """Minutos-jugador con velocidad fiable del equipo; por debajo de 10, la web tampoco da cifras físicas (teamPace)."""
+    if t.get("speed_min") is not None:
+        return t["speed_min"]
+    p = OUT / mid / "players.csv"                            # análisis anteriores a que se guardara en summary.json
+    if not p.exists():
+        return 0.0
+    import csv
+    with p.open(newline="") as fh:
+        return sum(float(r.get("seconds_speed") or 0) for r in csv.DictReader(fh) if r.get("team") == team) / 60
+
+
 def summary(mid: str) -> dict:
     m = _match(mid); mid = m["id"]
     s = _json(OUT / mid / "summary.json") or {}
@@ -101,27 +113,36 @@ def summary(mid: str) -> dict:
     names = {k: (teams.get(k) or {}).get("name", k) for k in ("A", "B")}
     d = _web(mid)
     sh = d.get("shot_summary") or {}
+    from . import posesion
+    pos = posesion.resumen(posesion.contar(d["tracks"], d["possession"]), d["meta"], m)
+    ts = ts if posesion.estilo(pos) else {}
     eq = {}
     for k in ("A", "B"):
         t = (s.get("teams") or {}).get(k, {})
         st = ts.get(k, {})
         eq[names[k]] = dict(
-            posesion_pct=t.get("possession_pct"), dibujo=(rl.get(k) or {}).get("formation"),
+            posesion_pct=(pos["possession"] or {}).get(k), dibujo=(rl.get(k) or {}).get("formation"),
             dibujo_con_balon=(rl.get(k) or {}).get("formation_in_possession"),
             dibujo_sin_balon=(rl.get(k) or {}).get("formation_out_of_possession"),
             goles=(sh.get(k) or {}).get("goals"), tiros=(sh.get(k) or {}).get("shots"),
             a_puerta=(sh.get(k) or {}).get("on_target"), pases_completados=t.get("passes"), perdidas=t.get("turnovers"),
-            distancia_medida_km=t.get("distance_km"), anchura_m=t.get("mean_width_m"), profundidad_m=t.get("mean_depth_m"),
+            distancia_medida_km=t.get("distance_km") if _minutos(mid, k, t) >= 10 else None, anchura_m=t.get("mean_width_m"), profundidad_m=t.get("mean_depth_m"),
             dominio_territorial_pct=st.get("field_tilt_pct"), entradas_ultimo_tercio=st.get("final_third_entries"),
             entradas_area=st.get("box_entries"), altura_defensa_m=(rl.get(k) or {}).get("defensive_line_m"),
             largo_bloque_m=(rl.get(k) or {}).get("block_length_m"))
     off = d.get("official") or {}
     notas = []
-    if off:
+    if off.get("source") == "dorsales":
+        notas.append("Nombres: de los dorsales que Pizarra ha leído en el vídeo, no de una alineación oficial.")
+    elif off:
         notas.append(f"Alineaciones, goles y resultado: datos oficiales ({off.get('source')}).")
     gate = (meta.get("calibration_gate") or {}).get("valid_share")
     if gate is not None:
         notas.append(f"Calibración válida en el {round(100 * gate)} % de lo revisado: fuera de ahí no se cuentan datos.")
+    notas.append(f"Posesión calculada sobre el {round(100 * pos['possession_share'])} % del tiempo." if pos["possession"]
+                 else "Sin posesión: las equipaciones se distinguen mal o no se sabe quién tiene el balón.")
+    if not ts:
+        notas.append("Sin dominio territorial ni entradas: hace falta saber quién tiene el balón al menos la mitad del tiempo.")
     notas.append("Tiros y pases: solo los que se ven enteros (balón medido); por debajo de las cifras oficiales.")
     clock = _clock(d["meta"])
     goles = [dict(minuto=g.get("minute"), equipo=names.get(g["team"]), goleador=g.get("scorer"),

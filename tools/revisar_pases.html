@@ -1,0 +1,34 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pizarra · Revisión de pases</title>
+<style>
+body{background:#101820;color:#f1f5f8;font:16px/1.5 system-ui;margin:4vw}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:20px}
+article{background:#1b2b36;padding:16px;border-radius:16px}video{width:100%;aspect-ratio:16/9;background:#080f14}
+h2{font-size:19px;margin:0 0 12px}p{max-width:760px;color:#bed1df}button,select{background:#304659;color:white;padding:10px;border:none;border-radius:8px;font:inherit;margin:4px 0;cursor:pointer}
+header{position:sticky;top:0;background:#101820;padding:10px 0;z-index:2}header button{background:#78ecc4;color:#10252c}strong{color:#78ecc4}
+</style>
+<h1>Revisión de pases</h1>
+<p>Comprueba quién suelta el balón y quién lo recibe. Los códigos identifican seguimientos automáticos, no dorsales. Los recuentos indican cuántos fotogramas tienen detección del balón y del jugador a la vez en los 0,2 s anteriores o posteriores a cada instante. La coincidencia no confirma un toque.</p>
+<p>Exporta tus valoraciones antes de cerrar. Solo se conservan durante esta sesión.</p>
+<header><strong id="statusText"></strong> · <select id="filter" aria-label="Filtrar"><option>Todos</option><option>Sin datos en algún extremo</option><option>Pendientes</option></select>
+<button id="save">Exportar revisión CSV</button></header>
+<main><!--cards--></main>
+<script>
+const cards = [...document.querySelectorAll("article")], filter = document.querySelector("#filter");
+const vote = c => c.querySelector("select");
+function refresh(){
+  document.querySelector("#statusText").textContent = cards.filter(c=>vote(c).selectedIndex).length+" de "+cards.length+" revisados";
+  for(const c of cards){
+    c.hidden = filter.selectedIndex===1 ? c.dataset.both==="1" : filter.selectedIndex===2 && vote(c).selectedIndex!==0;
+    if(c.hidden)c.querySelector("video").pause();
+  }
+}
+document.addEventListener("change",refresh);
+document.addEventListener("play",e=>cards.forEach(c=>{const v=c.querySelector("video");if(v!==e.target)v.pause()}),true);
+document.querySelector("#save").onclick=()=>{
+  const text=["frame,jugada,valoracion", ...cards.map(c=>[c.dataset.id,c.querySelector("h2").textContent,vote(c).value].map(x=>'"'+x.replaceAll('"','""')+'"').join(","))].join("\r\n");
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv;charset=utf-8"}));
+  a.download="revision-pases.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+};
+refresh();
+</script></html>

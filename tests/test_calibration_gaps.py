@@ -13,6 +13,9 @@ from analytics.profile import DEFAULT
 from sim_fixedcal import make_camera
 
 
+BAD = list(range(15, 22))       # > SHORT_INVALID_S (0,5 s a 10 fps): los huecos más cortos no cortan la posesión
+
+
 class Capture:
     def __init__(self, *_): self.frame = -1
     def grab(self): self.frame += 1; return True
@@ -47,6 +50,27 @@ class CalibrationGaps(unittest.TestCase):
         self.assertEqual(valid, set())
         self.assertEqual(info['checked'], 0)
 
+    def test_whole_gap_limits(self):
+        for fps in (25, 30):
+            for gap in (5, 6, 12, 13, 6 * fps, 6 * fps + 1, 8 * fps):
+                with self.subTest(fps=fps, gap=gap):
+                    raw = pd.DataFrame(dict(frame=[0, gap+1], x=[1., 2.], y=[1., 1.],
+                                            x_px=[10., 20.], y_px=[10., 10.]))
+                    player = metrics.smooth_track(raw, fps)
+                    self.assertEqual(len(player) - player.estimated.sum(), 2)
+                    self.assertEqual(player.estimated.sum(), gap if gap <= 6 * fps else 0)
+                    for valid in (None, set(range(gap+2))):
+                        ball = metrics.ball_track(raw, gap+2, valid)
+                        self.assertEqual(ball.detected.sum(), 2)
+                        for col in ("x", "y", "x_px", "y_px"):
+                            self.assertEqual(ball[col].count(), gap+2 if gap <= 12 else 2)
+
+    def test_short_gap_excluded_from_physical_stats(self):
+        raw = pd.DataFrame(dict(frame=np.arange(100), x=np.arange(100)/25, y=1.))
+        track = metrics.smooth_track(raw.drop(index=range(45, 50)), 25)
+        self.assertTrue(track.loc[track.frame.between(45, 50), "speed_kmh"].isna().all())
+        self.assertEqual(metrics.player_physical(track, 25)["seconds_tracked"], 3.8)
+
     def test_ball_does_not_interpolate_across_bad_calibration(self):
         raw = pd.DataFrame({'frame': [0, 4], 'x': [1., 5.], 'y': [1., 5.], 'x_px': [1., 5.], 'y_px': [1., 5.]})
         b = metrics.ball_track(raw, 5, {0, 1, 3, 4})
@@ -62,12 +86,12 @@ class CalibrationGaps(unittest.TestCase):
                              for f in range(n)])
         # homografía identidad: no es una cámara física (el filtro por posición de cámara la quitaría entera)
         meta = dict(fps=10, frames=n, width=100, height=100, video_path='unused', position_gate=False)
-        valid = set(range(n)) - {18, 19, 20}
+        valid = set(range(n)) - set(BAD)
         with patch.object(calib_gate, 'gate', return_value=(valid, {'checked': 1})):
             result = metrics.compute(dets, ball, homs, meta)
-        self.assertFalse(result['tracks']['frame'].isin([18, 19, 20]).any())
-        self.assertTrue(result['ball'].loc[[18, 19, 20], 'x'].isna().all())
-        self.assertTrue(result['possession'].loc[[18, 19, 20], 'possessor'].isna().all())
+        self.assertFalse(result['tracks']['frame'].isin(BAD).any())
+        self.assertTrue(result['ball'].loc[BAD, 'x'].isna().all())
+        self.assertTrue(result['possession'].loc[BAD, 'possessor'].isna().all())
 
     def test_fixed_camera_score_uses_distorted_projection(self):
         cam = make_camera(6, 3, 100, -0.08)
@@ -89,24 +113,29 @@ class CalibrationGaps(unittest.TestCase):
                                   foot_x_px=foot[0], foot_y_px=foot[1]) for f in range(n)])
         ball = pd.DataFrame([dict(frame=f, x_px=foot[0], y_px=foot[1]) for f in range(n)])
         meta = dict(fps=10, frames=n, width=1920, height=1080, video_path='unused', fixed_camera=cam.to_dict())
-        valid = set(range(n)) - {18, 19, 20}
+        valid = set(range(n)) - set(BAD)
         with patch.object(calib_gate, 'gate', return_value=(valid, {'checked': 1})) as gate:
             result = metrics.compute(dets, ball, None, meta)
         self.assertIsNotNone(gate.call_args.kwargs['camera'])
-        self.assertFalse(result['tracks']['frame'].isin([18, 19, 20]).any())
-        self.assertTrue(result['ball'].loc[[18, 19, 20], 'x'].isna().all())
-        self.assertTrue(result['possession'].loc[[18, 19, 20], 'possessor'].isna().all())
+        self.assertFalse(result['tracks']['frame'].isin(BAD).any())
+        self.assertTrue(result['ball'].loc[BAD, 'x'].isna().all())
+        self.assertTrue(result['possession'].loc[BAD, 'possessor'].isna().all())
 
-    def test_possession_is_reset_on_bad_calibration(self):
-        f = np.arange(12)
+    def _possession(self, bad):
+        f = np.arange(20)
         tracks = pd.DataFrame({'frame': f, 'role': 'player', 'team_label': 'A', 'estimated': False,
                                'x': 1., 'y': 1., 'label': 'A01'})
-        ball = pd.DataFrame({'frame': f, 'x': 1., 'y': 1.})
-        pos, events = metrics.possession(tracks, ball, 10, set(f) - {6})
-        self.assertTrue(pd.isna(pos.loc[6, 'possessor']))
-        self.assertTrue(pd.isna(pos.loc[7, 'possessor']))
-        self.assertEqual(pos.loc[9, 'possessor'], 'A01')
+        return metrics.possession(tracks, pd.DataFrame({'frame': f, 'x': 1., 'y': 1.}), 10, set(f) - set(bad))
+
+    def test_possession_is_reset_on_bad_calibration(self):
+        pos, events = self._possession(range(6, 12))
+        self.assertTrue(pos.loc[6:12, 'possessor'].isna().all())
+        self.assertEqual(pos.loc[14, 'possessor'], 'A01')
         self.assertTrue(events.empty)
+
+    def test_possession_survives_a_single_bad_frame(self):
+        pos, _ = self._possession([6])
+        self.assertEqual(pos.loc[7, 'possessor'], 'A01')
 
 
 if __name__ == '__main__': unittest.main()

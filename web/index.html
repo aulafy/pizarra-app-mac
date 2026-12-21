@@ -7,6 +7,7 @@
   <link rel="icon" href="assets/logo.svg">
   <link rel="stylesheet" href="assets/brand.css">
   <link rel="stylesheet" href="assets/library.css">
+  <link rel="stylesheet" href="assets/v2.css">
   <script src="assets/edition.js"></script>
   <script src="assets/i18n-en.js"></script>
   <script src="assets/i18n-en-extra.js"></script>
@@ -30,7 +31,7 @@
     <section class="toolbar">
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input class="input" id="search" placeholder="Buscar equipo, competición o campo…" autocomplete="off">
+        <input class="input" id="search" placeholder="Buscar equipo, competición o campo…" aria-label="Buscar partidos" autocomplete="off">
       </div>
       <div class="seg" id="statusSeg">
         <button class="seg-btn active" data-status="all">Todos</button>
@@ -39,6 +40,7 @@
       </div>
     </section>
 
+    <div class="antiguos" id="antiguos" hidden></div>
     <div id="groups"></div>
 
     <section class="empty-state" id="empty" hidden>
@@ -51,18 +53,23 @@
 
   <!-- Modal de subida -->
   <div class="modal-bg" id="uploadModal" hidden>
-    <form class="modal" id="uploadForm" autocomplete="off">
+    <form class="modal" id="uploadForm" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
       <div class="modal-head">
-        <h2>Subir partido</h2>
+        <h2 id="uploadTitle">Subir partido</h2>
         <button type="button" class="icon-btn" data-close aria-label="Cerrar"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
       </div>
       <div class="modal-body">
         <label class="drop" id="drop">
-          <input type="file" id="file" accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.webm" hidden>
+          <input type="file" id="file" multiple accept="video/*,.mp4,.mov,.m4v,.mkv,.avi,.webm,.pizarra" class="solo-lector">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/></svg>
           <div><b id="dropTitle">Arrastra el vídeo aquí o haz clic para elegirlo</b>
-          <div class="muted small" id="dropSub">MP4, MOV, MKV… Se convierte automáticamente.</div></div>
+          <div class="muted small" id="dropSub">MP4, MOV, MKV… También un partido exportado (.pizarra).</div></div>
         </label>
+        <div class="partes" id="partes" hidden>
+          <ol id="partesLista"></ol>
+          <div class="field"><label for="fSecond">La 2.ª parte empieza en</label><select class="input" id="fSecond"></select></div>
+          <p class="muted small hint">Pizarra los une en este orden en un solo vídeo. En la 2.ª parte los equipos cambian de campo.</p>
+        </div>
         <details class="rec-guide">
           <summary>Cómo grabar para que el análisis salga bien</summary>
           <ul class="small">
@@ -78,15 +85,16 @@
           <div class="teams-head small muted"><span>Equipos</span><span>¿Cuál es el tuyo?</span></div>
           <div class="team-row">
             <input type="color" class="color-input" id="fColorA" value="#3b82f6" title="Color del equipo">
-            <div class="field grow"><input class="input" id="fTeamA" placeholder="Equipo con equipación más clara" required></div>
+            <div class="field grow"><input class="input" id="fTeamA" aria-label="Equipo con equipación más clara" placeholder="Equipo con equipación más clara" required></div>
             <label class="radio"><input type="radio" name="our" value="A" checked><span>Mi equipo</span></label>
           </div>
           <div class="team-row">
             <input type="color" class="color-input" id="fColorB" value="#ef4444" title="Color del equipo">
-            <div class="field grow"><input class="input" id="fTeamB" placeholder="Equipo con equipación más oscura" required></div>
+            <div class="field grow"><input class="input" id="fTeamB" aria-label="Equipo con equipación más oscura" placeholder="Equipo con equipación más oscura" required></div>
             <label class="radio"><input type="radio" name="our" value="B"><span>Mi equipo</span></label>
           </div>
           <p class="muted small hint">Pizarra separa los equipos por el color de la camiseta: indica cuál viste más claro.</p>
+          <p class="muted small hint">Los colores se detectan solos en el vídeo; cámbialos solo si salen mal.</p>
         </div>
 
 
@@ -119,6 +127,9 @@
 
         </details>
 
+        <label class="permiso" id="permisoBox"><input type="checkbox" id="fPermission">
+          <span>Tengo permiso para grabar y analizar este partido. Si juegan menores, también el de sus madres, padres o tutores.</span></label>
+
         <div class="upload-progress" id="upProgress" hidden>
           <div class="bar"><i id="upBar"></i></div>
           <span class="small muted" id="upText">Subiendo…</span>
@@ -132,8 +143,10 @@
   </div>
 
   <footer class="library-footer" id="libFooter"><a href="revisar.html">Dataset de calibración</a></footer>
+  <p class="library-footer diag"><button type="button" class="link" id="diagBtn" title="Versión, Mac y último fallo, sin nombres. Se copia para que puedas pegarlo en un correo; no se envía nada">Copiar diagnóstico</button></p>
   <script>if (window.PIZARRA_EDITION === "public") document.getElementById("libFooter").innerHTML = '<a href="https://aulafy.net" target="_blank" rel="noopener">aulafy.net</a> · <span>Software «tal cual», sin garantía · ver LEGAL.md</span>';</script>
   <script src="assets/common.js"></script>
+  <script src="assets/notas.js"></script>
   <script src="assets/library.js"></script>
   <script src="assets/tour.js"></script>
 </body>

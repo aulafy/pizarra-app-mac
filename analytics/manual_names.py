@@ -55,3 +55,34 @@ def remap(players: dict, refs: dict, boxes: list, tracks: list) -> tuple[dict, d
         if new != lab:
             changes.append((lab, new, name))
     return out, out_ref, lost, changes
+
+
+def remap_parejas(parejas: list, refs: dict, boxes: list, tracks: list) -> tuple[list, dict]:
+    """(fix_no, fix_no_ref). Cada pareja «A7|A12» lleva los recuadros de los dos jugadores por los que se preguntó."""
+    out, out_ref = [], {}
+    for par in parejas:
+        ref = refs.get(par)
+        if not ref:
+            out.append(par); continue
+        a, b = (find_label(x, boxes, tracks) for x in ref)
+        nuevo = f"{a}|{b}" if a and b and a != b else par   # sin sitio claro: se conserva como estaba
+        if nuevo not in out:
+            out.append(nuevo)
+        out_ref[nuevo] = ref
+    return out, out_ref
+
+
+def remap_momentos(votos: dict, moments: list, fps: float, margen_s: float = 1.0) -> dict:
+    """Votos {«tipo-equipo-fotograma»: ok|ko}: si el momento ha cambiado de inicio, pasan al más cercano del mismo tipo
+    y equipo a menos de margen_s. Los que no encuentran el suyo se conservan: puede volver en otro análisis."""
+    ids = {m["id"] for m in moments}
+    out = {k: v for k, v in votos.items() if k in ids}
+    for k, v in votos.items():
+        if k in ids:
+            continue
+        tipo, equipo, f = (k.rsplit("-", 2) + ["", ""])[:3]
+        cerca = [(abs(m["start"] - int(f)), m["id"]) for m in moments
+                 if f.isdigit() and m["type"] == tipo and m["team"] == equipo and m["id"] not in out]
+        d, nuevo = min(cerca, default=(None, None))
+        out[nuevo if d is not None and d <= margen_s * fps else k] = v
+    return out

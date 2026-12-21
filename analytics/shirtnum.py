@@ -47,3 +47,19 @@ def span(per: list, frs: list, num, f0: int, f1: int) -> tuple:
     s0 = (max(before) + lo) // 2 if before else f0
     s1 = (min(after) + hi) // 2 if after else f1
     return int(s0), int(s1)
+
+
+def desempatar(entry: dict, segundo: list) -> dict | None:
+    """Desempate de una ventana sin número (lecturas propias contradictorias) con un segundo lector (Molmo3 en
+    tools/desempate_molmo.py), que lee el dorsal en los MISMOS fotogramas (`entry["fr"]`). Sus lecturas pasan por la
+    misma regla (`verdict`): si también ve dos números (un cruce de verdad), la ventana sigue sin nombre. Y el número
+    tiene que estar entre las lecturas propias: no se acepta uno que solo vea el segundo lector.
+    Devuelve los campos a añadir a la ventana, o None si no hay acuerdo bastante."""
+    if entry.get("num") is not None or len(segundo) != len(entry.get("fr") or []):
+        return None
+    num, agree, others = verdict(segundo)
+    # el número también lo leyó el lector propio alguna vez: Molmo3 tiende a decir «10» cuando duda (bitácora C36)
+    if num is None or num not in (entry.get("reads") or []):
+        return None
+    s0, s1 = span(segundo, entry["fr"], num, entry["f0"], entry["f1"])
+    return dict(num=num, src="molmo3", segundo=list(segundo), agree2=agree, others2=others, s0=s0, s1=s1)

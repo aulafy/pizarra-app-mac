@@ -58,7 +58,11 @@ def direction_by_frame(tr: pd.DataFrame, team: str, pitch, fps: float, win_s: fl
         return fn0
     # una sola división (descanso): la que mejor explica las ventanas
     best = None
-    for k in range(0, nwin + 1):
+    from . import partes
+    sabido = partes.cambio()                               # dos vídeos, uno por parte: el cambio de campo no se adivina
+    centro = (np.arange(nwin) + 0.5) * win
+    ks = range(0, nwin + 1) if sabido is None else [int((centro < sabido).sum())]
+    for k in ks:
         for first in (1.0, -1.0):
             pred = np.r_[np.full(k, first), np.full(nwin - k, -first)]
             sc = float((pred * sig).sum())
@@ -70,13 +74,13 @@ def direction_by_frame(tr: pd.DataFrame, team: str, pitch, fps: float, win_s: fl
     from .tactics import kickoff_sides
     kos = kickoff_sides(tr, fps) if "estimated" in tr and "role" in tr else []
     if kos:
-        agree = sum(1 if (first if f < k * win else -first) == (1.0 if (a0 == (team == "A")) else -1.0) else -1
+        agree = sum(1 if (first if f < (k * win if sabido is None else sabido) else -first) == (1.0 if (a0 == (team == "A")) else -1.0) else -1
                     for f, a0 in kos)
         if agree < 0:
             first = -first
-    split = k * win
+    split = k * win if sabido is None else sabido
     fn = lambda f: first if f < split else -first  # noqa: E731
-    fn.split = int(split) if 0 < k < nwin else None   # fotograma del cambio de campo (descanso), si lo hubo
+    fn.split = int(split) if 0 < k < nwin or sabido is not None else None   # fotograma del cambio de campo (descanso), si lo hubo
     return fn
 
 

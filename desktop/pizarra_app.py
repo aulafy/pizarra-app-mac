@@ -10,6 +10,7 @@ Uso: .venv/bin/python desktop/pizarra_app.py   (o abrir Pizarra.app, que hace lo
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -48,6 +49,14 @@ def busy() -> bool:
 def port_busy() -> bool:
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", PORT)) == 0
+
+
+def salir(texto: str) -> None:
+    """No se puede abrir: se dice en una ventana. Al abrir la app con doble clic, un mensaje en la terminal no lo ve nadie."""
+    if not os.environ.get("PIZARRA_SELFTEST"):
+        subprocess.run(["osascript", "-e", "on run a", "-e", 'display alert "Pizarra no se ha podido abrir" message (item 1 of a) as critical',
+                        "-e", "end run", "--", texto], capture_output=True)
+    sys.exit(texto)
 
 
 def start_server() -> subprocess.Popen:
@@ -130,14 +139,14 @@ class Api:
     opened: list = []                                          # enlaces de fuera abiertos (para la prueba)
     quiet = bool(os.environ.get("PIZARRA_SELFTEST"))           # en la prueba, sin abrir Finder ni navegador
 
-    def save_pdf(self, mid: str, team: str, filename: str, reveal: bool = True) -> dict:
+    def save_pdf(self, mid: str, team: str, filename: str, reveal: bool = True, lang: str = "es", breve: bool = False) -> dict:
         """Genera el informe en PDF con el servidor y lo guarda en Descargas (en la ventana de la app, la descarga
         de un blob desde la página no hace nada)."""
         import re
         safe = re.sub(r'[\\/:*?"<>|]+', " ", filename).strip() or "Informe.pdf"
         dest = Path.home() / "Downloads" / safe
         try:
-            with urllib.request.urlopen(f"{URL}api/matches/{urllib.parse.quote(mid)}/report.pdf?team={team}",
+            with urllib.request.urlopen(f"{URL}api/matches/{urllib.parse.quote(mid)}/report.pdf?team={team}&lang={lang}{'&breve=1' if breve else ''}",
                                         timeout=180) as r:
                 dest.write_bytes(r.read())
         except Exception as e:  # noqa: BLE001
@@ -149,10 +158,16 @@ class Api:
     def save_file(self, url_path: str, filename: str) -> dict:
         """Guarda en Descargas cualquier archivo del servidor (clips, datos)."""
         dest = Path.home() / "Downloads" / Path(filename).name
-        try:
-            with urllib.request.urlopen(URL + url_path.lstrip("/"), timeout=180) as r:
-                dest.write_bytes(r.read())
+        tmp = dest.with_name(f".{dest.name}.descarga")
+        try:                                                  # un partido exportado son varios GB: por trozos, y con su nombre solo si llega entero
+            with urllib.request.urlopen(URL + url_path.lstrip("/"), timeout=600) as r, tmp.open("wb") as f:
+                shutil.copyfileobj(r, f, 1 << 20)
+                falta = int(r.headers.get("Content-Length") or 0) - f.tell()
+            if falta > 0:
+                raise OSError("la descarga se ha cortado")
+            tmp.replace(dest)
         except Exception as e:  # noqa: BLE001
+            tmp.unlink(missing_ok=True)
             return {"ok": False, "error": str(e)[:200]}
         subprocess.run(["open", "-R", str(dest)])
         return {"ok": True, "path": str(dest)}
@@ -189,13 +204,17 @@ def main() -> None:
     proc = None
     if not running():
         if port_busy():
-            sys.exit(f"El puerto {PORT} lo usa otro programa. Ciérralo o abre Pizarra con PIZARRA_PORT=otro_puerto.")
+            salir(f"Otro programa está usando lo que Pizarra necesita (puerto {PORT}). Reinicia el Mac y vuelve a abrirla.")
         proc = start_server()
         for _ in range(100):                                  # hasta 20 s (primer arranque: imports pesados)
             if running():
                 break
             if proc.poll() is not None:
-                sys.exit(f"El servidor no arrancó; mira {LOG_DIR / 'servidor.log'}")
+                try:
+                    fin = (LOG_DIR / "servidor.log").read_text().strip().splitlines()[-1][:300]
+                except (OSError, IndexError):
+                    fin = ""
+                salir(f"{fin}\n\nEl detalle está en {LOG_DIR / 'servidor.log'}".strip())
             time.sleep(0.2)
     window = webview.create_window("Pizarra", URL, width=1440, height=900, min_size=(1000, 680),
                                    text_select=True, js_api=Api())

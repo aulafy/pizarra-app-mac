@@ -157,8 +157,11 @@ def _directions(tracks: pd.DataFrame, n: int, fps: float, window_s: float = 180)
         votes.append(0 if (np.isnan(ca) or np.isnan(cb)) else (1 if ca <= cb else -1))
     votes = np.array(votes)
     best, best_score = (1, len(votes)), -1
+    from . import partes
+    sabido = partes.cambio()                               # dos vídeos, uno por parte: el cambio de campo no se adivina
+    cuts = range(0, len(votes) + 1) if sabido is None else [int(sum(w0 + win / 2 < sabido for w0 in starts))]
     for first in (1, -1):
-        for cut in range(0, len(votes) + 1):            # cut = primera ventana de la segunda parte
+        for cut in cuts:            # cut = primera ventana de la segunda parte
             pattern = np.r_[np.full(cut, first), np.full(len(votes) - cut, -first)]
             score = int(np.sum(votes * pattern > 0))
             if score > best_score:
@@ -168,7 +171,7 @@ def _directions(tracks: pd.DataFrame, n: int, fps: float, window_s: float = 180)
     # signo; el sentido lo deciden los saques de centro si los hay
     kos = kickoff_sides(tracks, fps) if "role" in tracks and "estimated" in tracks else []
     if kos:
-        agree = sum(1 if (first if (f // win) < cut else -first) == (1 if a0 else -1) else -1 for f, a0 in kos)
+        agree = sum(1 if (first if ((f // win) < cut if sabido is None else f < sabido) else -first) == (1 if a0 else -1) else -1 for f, a0 in kos)
         if agree < 0:
             first = -first
     dirs = np.ones((n, 2))
@@ -176,6 +179,9 @@ def _directions(tracks: pd.DataFrame, n: int, fps: float, window_s: float = 180)
         sign_a = first if i < cut else -first
         dirs[w0:w0 + win, 0] = sign_a
         dirs[w0:w0 + win, 1] = -sign_a
+    if sabido is not None:
+        dirs[:sabido] = first, -first
+        dirs[sabido:] = -first, first
     return dirs
 
 

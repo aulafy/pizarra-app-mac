@@ -34,6 +34,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from analytics import posesion  # noqa: E402
 from analytics.webdata import load as load_webdata  # noqa: E402
 from analytics.tactics import _directions  # noqa: E402
 
@@ -293,6 +294,8 @@ def directions(d: dict) -> np.ndarray:
             est[max(0, a - t["f0"]):b - t["f0"] + 1] = True
         k = np.nonzero(~est & ~np.isnan(x))[0][::3]
         rows.append(pd.DataFrame({"frame": t["f0"] + k, "x": x[k], "team_label": t["team"], "role": t["role"]}))
+    from analytics import partes
+    partes.poner(d["meta"])
     return _directions(pd.concat(rows, ignore_index=True), n, fps)
 
 
@@ -694,6 +697,8 @@ def build(clip: str, seed: int = 7) -> list[dict]:
                     break
         elif kind == "co_territory":                     # balón en el último tercio, últimos 5 min
             w5 = max(0, f_ - sec(300))
+            if np.isin(poss_team[w5:f_], [K["A"], K["B"]]).mean() < 0.5:     # sin saber quién la tiene, no hay «dominio»
+                continue
             for k_ in "AB":
                 own = poss_team[w5:f_] == K[k_]
                 fs_ = np.arange(w5, f_)[own]
@@ -753,7 +758,7 @@ def build(clip: str, seed: int = 7) -> list[dict]:
         W_ = "A" if g_["A"] > g_["B"] else "B"; L_ = other[W_]
         a_, b_ = int(cumA_[f_]), int(cumB_[f_])          # posesión acumulada hasta ese momento
         shL = (a_ if L_ == "A" else b_) / max(1, a_ + b_)
-        if shL >= 0.55:
+        if shL >= 0.55 and not posesion.dudosa(d["meta"], match):
             add(f_, 3, "story_contrast", dict(W=team[W_], L=team[L_], share=share_words(shL) or "more of the ball"), 120, 1,
                 speaker="co")
     # 3) presión que crece: 3+ llegadas al área de un equipo en 5 minutos

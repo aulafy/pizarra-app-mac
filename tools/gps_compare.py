@@ -98,8 +98,9 @@ def pizarra_player(mid: str, who: str) -> tuple[pd.DataFrame, float, dict]:
     if p.empty:
         raise SystemExit(f"No hay datos de «{who}» en ese partido (usa la etiqueta, p. ej. A07, o el nombre de la app)")
     ok = p["speed_kmh"].notna()
-    step = np.hypot(p["x"].diff(), p["y"].diff()).where(ok & (p["frame"].diff() == 1), 0).fillna(0)
-    p = p.assign(step=step, sec=(p["frame"] / fps).astype(int), ok=ok)
+    medido = ok & (p["frame"].diff() == 1)                   # fotogramas que suman distancia
+    step = np.hypot(p["x"].diff(), p["y"].diff()).where(medido, 0).fillna(0)
+    p = p.assign(step=step, sec=(p["frame"] / fps).astype(int), ok=ok, medido=medido)
     camera = "tv" if meta.get("broadcast") else "fija" if (meta.get("camera_position") or {}).get("fixed") else "movil"
     return p, fps, dict(camera=camera, pitch_format=(meta.get("profile") or {}).get("format"), labels=len(labels))
 
@@ -107,20 +108,25 @@ def pizarra_player(mid: str, who: str) -> tuple[pd.DataFrame, float, dict]:
 def compare(mid: str, who: str, gps_path: Path, start: str | None) -> dict:
     p, fps, info = pizarra_player(mid, who)
     gs, g0 = per_second(read_gps(gps_path))
+    off = None
+    if start:
+        hh, mm, *ss = [int(v) for v in re.findall(r"\d+", start)][:3]
+        t0 = g0.replace(hour=hh, minute=mm, second=ss[0] if ss else 0, microsecond=0)
+        off = int(round((t0 - g0).total_seconds()))          # segundo del GPS en que empieza el vídeo
+        p = p[(p["sec"] + off).between(0, len(gs) - 1)]      # de los dos, solo el rato que cubren ambos
+        if p.loc[p["ok"], "sec"].nunique() < 60:
+            raise SystemExit("El GPS y el vídeo apenas coinciden en el tiempo: revisa la hora a la que empezó la grabación")
     piz_secs = p.loc[p["ok"], "sec"].unique()
     piz_dist = float(p["step"].sum())
-    piz_top = float(p.loc[p["ok"], "speed_kmh"].rolling(int(fps), min_periods=int(fps)).mean().max() or 0)
+    ok = p[p["ok"]]                                          # la media de 1 s no puede juntar dos ratos distintos
+    tops = ok.groupby((ok["frame"].diff() != 1).cumsum())["speed_kmh"].rolling(int(fps), min_periods=int(fps)).mean()
+    piz_top = float(tops.max()) if tops.notna().any() else 0.0
     res = dict(kind="gps_eval", report_version=1, report_id=secrets.token_hex(6), created=time.strftime("%Y-%m"),
                camera=info["camera"], pitch_format=info["pitch_format"], seconds_compared=int(len(piz_secs)))
     if start:
-        hh, mm, *ss = [int(v) for v in re.findall(r"\d+", start)]
-        t0 = g0.replace(hour=hh, minute=mm, second=ss[0] if ss else 0, microsecond=0)
-        off = int(round((t0 - g0).total_seconds()))          # segundo del GPS en que empieza el vídeo
-        idx = [s + off for s in piz_secs if 0 <= s + off < len(gs)]
-        if len(idx) < 60:
-            raise SystemExit("El GPS y el vídeo apenas coinciden en el tiempo: revisa la hora a la que empezó la grabación")
-        gps_dist = float(gs["d"].iloc[idx].sum())
-        gps_top = float(gs["kmh"].iloc[idx].max())
+        visto = p[p["medido"]].groupby("sec").size() / fps   # parte de cada segundo que midió Pizarra: del GPS cuenta la misma
+        gps_dist = float((gs["d"].to_numpy()[visto.index.to_numpy() + off] * visto.clip(upper=1).to_numpy()).sum())
+        gps_top = float(gs["kmh"].iloc[piz_secs + off].max())
         res.update(mode="mismos_segundos", distance_m=dict(pizarra=round(piz_dist), gps=round(gps_dist)),
                    distance_error_pct=round(100 * (piz_dist - gps_dist) / max(gps_dist, 1), 1),
                    top_kmh=dict(pizarra=round(piz_top, 1), gps=round(gps_top, 1)),

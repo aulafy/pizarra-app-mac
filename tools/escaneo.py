@@ -54,6 +54,8 @@ def main():
     fps, n = float(d["meta"]["fps"]), int(d["meta"]["frames"])
     poss, boxes, tracks = d["possession"], d["boxes"], d["tracks"]
     tr = pd.read_csv(ROOT / "output" / a.clip / "tracks.csv", usecols=["frame", "x", "y", "team_label", "role"])
+    from analytics import partes
+    partes.poner(d["meta"])
     dirs = _directions(tr.rename(columns={}), n, fps)              # dirs[f, k] = +1 si el equipo k defiende x=0
     meta = json.loads((ROOT / "output" / a.clip / "meta.json").read_text())
     cap = cv2.VideoCapture(meta.get("video_path") or str(ROOT / "uploads" / f"{a.clip}.mp4"))

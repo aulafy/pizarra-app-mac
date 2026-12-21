@@ -19,3 +19,17 @@ def test_remap_follows_box_and_sets_aside_lost():
     assert out == {"A02": "9 Javi", "B01": "Luis", "A20": "sin recuadro"}
     assert set(out_ref) == {"A02", "B01"} and "A09" in lost
     assert ("A07", "A02", "9 Javi") in changes and ("A09", None, "Pedro") in changes
+
+
+def test_parejas_y_momentos_siguen_a_lo_suyo():
+    from analytics.manual_names import remap_momentos, remap_parejas
+    tracks = [{"label": "A01"}, {"label": "A02"}]
+    boxes = [[] for _ in range(60)]
+    boxes[10] = [[0, 0, 0, 40, 100]]; boxes[40] = [[1, 200, 0, 240, 100]]
+    ref = [[10, 1, 0, 41, 100], [40, 201, 0, 241, 100]]
+    out, refs = remap_parejas(["A7|A9", "B1|B2"], {"A7|A9": ref}, boxes, tracks)
+    assert out == ["A01|A02", "B1|B2"] and refs == {"A01|A02": ref}
+    ms = [dict(id="equipo_partido-A-110", type="equipo_partido", team="A", start=110),
+          dict(id="equipo_partido-A-400", type="equipo_partido", team="A", start=400)]
+    v = remap_momentos({"equipo_partido-A-100": "ok", "equipo_partido-A-300": "ko", "equipo_partido-B-400": "ok"}, ms, 25)
+    assert v == {"equipo_partido-A-110": "ok", "equipo_partido-A-300": "ko", "equipo_partido-B-400": "ok"}
