@@ -7,14 +7,24 @@
   <link rel="icon" href="assets/logo.svg">
   <link rel="stylesheet" href="assets/brand.css">
   <link rel="stylesheet" href="assets/partido.css">
+  <link rel="stylesheet" href="assets/v2.css">
   <script src="assets/edition.js"></script>
   <script src="assets/i18n-en.js"></script>
   <script src="assets/i18n-en-extra.js"></script>
   <script src="assets/i18n.js"></script>
+  <style>
+    .resumen-opts{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0;align-items:center}
+    .resumen-note{font-size:12px;margin-bottom:8px}
+    .resumen-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    #resProg{width:100%;margin-top:8px}
+    .resumen-list{font-size:11px;max-height:180px;overflow:auto;white-space:pre-wrap;margin-top:8px}
+    #resOut{margin-top:10px}#resVideo{width:100%;border-radius:6px;background:#000}#resDl{display:inline-block;margin-top:6px}
+  </style>
 </head>
 <body>
   <header class="topbar"></header>
 
+  <h1 class="solo-lector" id="pageTitle">Análisis del partido</h1>
   <section class="match-header">
     <div class="mh-teams">
       <div class="mh-team" id="mhA"></div>
@@ -27,10 +37,13 @@
   <main class="layout">
     <section class="col-left">
       <div class="calib-warn" id="calibWarn" hidden></div>
+      <div class="calib-warn" id="teamsWarn" hidden></div>
+      <div class="calib-warn" id="lostNames" hidden></div>
+      <div class="review-card" id="reviewCard" hidden></div>
       <div class="card video-card">
         <div class="video-wrap" id="videoWrap">
           <video id="video" playsinline preload="auto" muted></video>
-          <canvas id="overlay"></canvas>
+          <canvas id="overlay" role="img" aria-label="Marcas de los jugadores sobre el vídeo. Para elegir un jugador con el teclado, usa la tabla de jugadores." data-teclado="tabla de jugadores"></canvas>
           <div class="caption" id="caption" hidden aria-live="off"></div>
           <div class="loading" id="loading">Cargando…</div>
         </div>
@@ -48,15 +61,105 @@
             Narración EN <span class="small muted">· experimental</span></button>
           <div class="spacer"></div>
           <a class="chip" id="povLink" data-full-only href="primera-persona.html" title="Recreación 3D sincronizada">Vista 3D</a>
+          <button class="chip on" aria-pressed="true" data-toggle="stable" title="Suaviza posiciones, agrupa detecciones alternas y muestra solo identidades verificadas. Desactiva para inspeccionar las pistas originales.">Vista estable</button>
           <a class="chip" id="movLink" href="movimiento.html" title="Experimental: ángulos y apoyos del jugador seleccionado en un tramo corto. No es un producto sanitario">Movimiento <span class="small muted">· experimental</span></a>
           <button class="chip on" aria-pressed="true" data-toggle="labels">Etiquetas</button>
           <button class="chip on" aria-pressed="true" data-toggle="ball">Balón</button>
           <button class="chip on" aria-pressed="true" data-toggle="shape">Forma equipo</button>
           <button class="chip on" aria-pressed="true" data-toggle="trail">Estela</button>
+          <button class="chip" aria-pressed="false" data-toggle="space" title="Pinta en el campo qué equipo llegaría antes a cada punto, según la posición y la velocidad de los jugadores. Solo la parte que ve la cámara">Espacio</button>
           <button class="chip" aria-pressed="false" data-toggle="lines" title="Dibuja las líneas del campo según la calibración: si no encajan con las reales, calibra el campo">Líneas del campo</button>
         </div>
-        <div class="timeline" id="timeline">
-          <canvas id="timelineCanvas"></canvas>
+        <details id="idReview" class="small">
+          <summary>Revisar identidades</summary>
+          <p>Pausa el vídeo y selecciona un jugador para añadir un fotograma a su ficha. La selección solo se aplica a ese instante.</p>
+          <div class="idRow">
+            <button type="button" class="chip" id="idDraw">Marcar a mano</button>
+            <output id="idSelected" aria-live="polite"></output>
+            <label>Equipo <select id="idTeam"></select></label>
+            <label>Dorsal <input type="number" id="idNumber" min="1" max="99" step="1" inputmode="numeric"></label>
+            <button type="button" class="chip" id="idAdd">Añadir a la ficha</button>
+          </div>
+          <label for="idFile">Importar propuestas o revisión</label>
+          <input type="file" id="idFile" aria-label="Propuestas de identidad" accept=".json">
+          <div id="idControls" hidden>
+            <div class="idRow">
+              <select id="idCases" aria-label="Tramo de juego"></select>
+              <button type="button" class="chip" id="idJump">Ver fotograma</button>
+              <button type="button" class="chip" id="idPlay">Reproducir desde 2 s antes</button>
+              <button type="button" class="chip" id="idNext">Siguiente pendiente</button>
+            </div>
+            <section id="idPair" hidden>
+              <div id="idPairImages"></div>
+              <div id="idPairState" role="status"></div>
+              <button type="button" class="chip" id="idNearby" hidden>Ver fotogramas cercanos</button>
+              <div id="idNearbyImages"></div>
+              <div id="idNearbyState" role="status"></div>
+            </section>
+            <div id="idReading" role="status" hidden></div>
+            <div class="idRow">
+              <button type="button" class="chip" id="idYes">Aceptar etiqueta</button>
+              <button type="button" class="chip" id="idNo">Conservar original</button>
+              <button type="button" class="chip" id="idUndo">Deshacer decisión</button>
+              <button type="button" class="chip" id="idExtend" hidden>Buscar hasta 2 s antes y después</button>
+              <button type="button" class="chip" id="idReturn1" hidden>Buscar en +1 s</button>
+              <button type="button" class="chip" id="idReturn2" hidden>Buscar en +2 s</button>
+              <button type="button" class="chip" id="idCompare" hidden>Ver origen</button>
+              <button type="button" class="chip" id="idRemove" hidden>Eliminar fotograma</button>
+              <button type="button" class="chip" id="idExport">Descargar revisión</button>
+            </div>
+            <label for="idNote">Nota del entrenador para este tramo</label>
+            <textarea id="idNote" rows="2" maxlength="400" placeholder="¿Qué debe repetir o corregir el jugador?"></textarea>
+            <section id="idClips" hidden>
+              <strong>Tramos por identidad aceptada</strong>
+              <div id="idGroups"></div>
+            </section>
+          </div>
+          <small>Para continuar en otro navegador, descarga la revisión y ábrela aquí en el mismo partido. El archivo no incluye vídeo.</small>
+          <output id="idStatus" role="status"></output>
+        </details>
+        <details id="calReview" class="small" hidden>
+          <summary>Laboratorio de calibración</summary>
+          <p>La comparación usa los mismos recuadros detectados. El campo en vivo y las estadísticas conservan el análisis original.</p>
+          <label>Comparación local <input type="file" id="calFile" accept=".json"></label>
+          <div id="calControls" hidden>
+            <label>Proyección
+              <select id="calMode">
+                <option value="robust">Estabilizada</option>
+                <option value="current">Anterior</option>
+                <option value="both">Ambas</option>
+                <option value="off">Ocultar</option>
+              </select>
+            </label>
+            <button type="button" class="chip" id="calStart">Ir al primer dato</button>
+            <button type="button" class="chip" id="calGap">Siguiente hueco</button>
+            <button type="button" class="chip" id="calLongest">Hueco más largo</button>
+            <button type="button" class="chip" id="calResume" hidden>Volver al mapa</button>
+            <span>Azul continuo · estabilizada / naranja discontinuo · anterior</span>
+          </div>
+          <p id="calNotice" role="status"></p>
+          <output id="calFrame" aria-live="off"></output>
+          <div id="calPositions" hidden>
+            <div class="calActions">
+              <strong>Comparar posiciones</strong>
+              <button type="button" class="chip" id="calPrev">Anterior</button>
+              <button type="button" class="chip" id="calNext">Siguiente</button>
+              <button type="button" class="chip" id="calMax">Mayor diferencia</button>
+            </div>
+            <div class="calGrid">
+              <canvas id="calPitch" role="img" aria-label="Comparación de jugadores en las dos proyecciones"></canvas>
+              <div>
+                <small>Pulsa un punto del mapa para pausar y localizar al jugador en el vídeo. La pista identifica una detección, no el dorsal.</small>
+                <div id="calCount"></div>
+                <label id="calPick">Trayectoria <select id="calTrack"></select></label>
+                <div id="calDetails"></div>
+                <small>El cambio de posición mide la diferencia entre métodos. La precisión real requiere referencias externas.</small>
+              </div>
+            </div>
+          </div>
+        </details>
+        <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="Línea de tiempo del partido" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+          <canvas id="timelineCanvas" aria-hidden="true"></canvas>
         </div>
         <div class="legend small">
           <span><i class="sw a"></i>Posesión <span class="tname-a"></span></span>
@@ -76,7 +179,7 @@
             <span class="team-dot" id="pDot"></span>
             <h2 id="pName">—</h2>
             <form id="renameForm" class="rename" hidden>
-              <input class="input" id="renameInput" maxlength="40" list="rosterList" autocomplete="off" placeholder="Dorsal o nombre (ej.: 9 · Javi)">
+              <input class="input" id="renameInput" aria-label="Dorsal o nombre del jugador" maxlength="40" list="rosterList" autocomplete="off" placeholder="Dorsal o nombre (ej.: 9 · Javi)">
               <datalist id="rosterList"></datalist>
               <button class="btn sm primary" type="submit">Guardar</button>
               <button class="btn sm ghost" type="button" id="renameCancel">Cancelar</button>
@@ -95,13 +198,33 @@
           <div class="player-charts">
             <div>
               <div class="chart-title"><b>Velocidad</b> <span class="muted" id="speedNote"></span></div>
-              <canvas id="speedChart"></canvas>
+              <canvas id="speedChart" role="img" aria-label="Velocidad del jugador a lo largo del partido"></canvas>
             </div>
             <div>
               <div class="chart-title"><b>Mapa de calor</b> <span class="muted" id="heatNote"></span></div>
-              <canvas id="heatmap"></canvas>
+              <canvas id="heatmap" role="img" aria-label="Mapa de calor del jugador"></canvas>
             </div>
           </div>
+        </div>
+      </div>
+      <div class="card resumen-card" id="resumenCard">
+        <div class="chart-title"><b>Resumen en vídeo</b> <span class="muted">· jugadas destacadas montadas automáticamente</span></div>
+        <div class="resumen-opts">
+          <label>Duración <select class="mini-select" id="resDur"><option value="60">60 s</option><option value="90" selected>90 s</option><option value="120">120 s</option></select></label>
+          <label><input type="checkbox" id="resTac"> Incluir fallos tácticos</label>
+          <label>Jugador <select class="mini-select" id="resJug"><option value="">Todo el partido</option></select></label>
+        </div>
+        <div class="muted resumen-note" id="resNote">El resumen individual depende de que la identidad del jugador esté confirmada (nombre puesto o dorsal leído); si no, puede mezclar tramos de otros jugadores.</div>
+        <div class="resumen-actions">
+          <button class="btn" id="resGen">Generar resumen</button>
+          <button class="btn ghost" id="resList">Ver jugadas elegidas</button>
+          <span class="muted" id="resState"></span>
+        </div>
+        <progress id="resProg" max="1" value="0" hidden></progress>
+        <pre class="resumen-list" id="resLines" hidden></pre>
+        <div id="resOut" hidden>
+          <video id="resVideo" controls preload="metadata" playsinline></video>
+          <a id="resDl" class="btn ghost" download>Descargar mp4</a>
         </div>
       </div>
     </section>
@@ -109,7 +232,7 @@
     <section class="col-right">
       <div class="card pitch-card">
         <div class="card-head">
-          <h3>CAMPO EN VIVO</h3>
+          <h3 aria-level="2">CAMPO EN VIVO</h3>
           <span class="muted small" id="onScreen">—</span>
         </div>
         <div class="legend small">
@@ -120,7 +243,13 @@
           <span><i class="dot ball"></i>Balón</span>
           <span title="Tapado o fuera de plano: posición interpolada entre la última y la siguiente vez que se le vio"><i class="dot est"></i>Estimado</span>
         </div>
-        <div class="pitch-view"><canvas id="minimap"></canvas><div class="pitch-empty" id="pitchEmpty" hidden>Reproduce el vídeo para ver las posiciones</div></div>
+        <div class="pitch-view"><canvas id="minimap" role="img" aria-label="Posiciones de los jugadores en el campo en este momento. Para elegir un jugador con el teclado, usa la tabla de jugadores." data-teclado="tabla de jugadores"></canvas><div class="pitch-empty" id="pitchEmpty" hidden>Sin posiciones disponibles en este fotograma</div></div>
+        <div class="live-tools small">
+          <label><input id="liveEstimates" type="checkbox" checked> Mostrar estimaciones</label>
+          <a id="liveCalibrate" href="calibrar.html">Calibrar este fotograma</a>
+        </div>
+        <div class="small" id="liveSpace" hidden></div>
+        <div class="muted small" id="livePosition">Selecciona un jugador para ver su posición.</div>
         <div class="kpis">
           <div><div class="kpi-label">EN POSESIÓN</div><div class="kpi mono" id="kOnBall">—</div></div>
           <div><div class="kpi-label">FORMA <span class="tshort-a">A</span></div><div class="kpi mono" id="kShapeA">—</div></div>
@@ -130,13 +259,13 @@
 
       <div class="card tabs-card">
         <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="overview">Resumen</button>
-          <button class="tab" data-tab="players">Jugadores</button>
-          <button class="tab" data-tab="phases">Fases <span class="tab-count" id="phCount"></span></button>
-          <button class="tab" data-tab="moments">Momentos <span class="tab-count" id="momCount"></span></button>
-          <button class="tab" data-tab="events">Eventos</button>
-          <button class="tab" data-tab="context">Contexto</button>
-          <button class="tab" data-tab="export">Datos y exportar</button>
+          <button class="tab active" role="tab" aria-selected="true" aria-controls="tab-overview" data-tab="overview">Resumen</button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-players" data-tab="players">Jugadores</button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-phases" data-tab="phases">Fases <span class="tab-count" id="phCount"></span></button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-moments" data-tab="moments">Momentos <span class="tab-count" id="momCount"></span></button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-events" data-tab="events">Eventos</button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-context" data-tab="context">Contexto</button>
+          <button class="tab" role="tab" aria-selected="false" aria-controls="tab-export" data-tab="export">Datos y exportar</button>
         </nav>
         <div class="scope">
           <span class="muted small">Estadísticas</span>
@@ -149,7 +278,7 @@
           <span class="mono small range"><i class="live"></i><span id="rangeLabel">00:00–00:00</span></span>
         </div>
 
-        <div class="tab-panel" id="tab-overview">
+        <div class="tab-panel" role="tabpanel" id="tab-overview">
           <div class="team-head">
             <div class="team-badge a"><b class="tshort-a">A</b><span class="tname-a"></span></div>
             <div class="team-badge b"><b class="tshort-b">B</b><span class="tname-b"></span></div>
@@ -157,11 +286,41 @@
           <div class="section-title">POSESIÓN <span class="muted">· estimada por distancia balón-pies</span></div>
           <div class="poss-bar"><div id="possA"></div><div id="possB"></div></div>
           <div class="poss-legend small"><span id="possALabel"></span><span id="possBLabel"></span></div>
+          <p class="small muted" id="possCoverage"></p>
+          <details id="pendingPossession" hidden><summary></summary><div></div></details>
+          <button class="btn sm primary" id="reviewOpen" disabled>Revisar pases</button>
+          <details style="margin:14px 0">
+            <summary id="qualityTitle" style="cursor:pointer">Cobertura por segundo</summary>
+            <p class="small muted">Verde · balón situado en el campo. Ámbar · solo en vídeo. Gris · sin detección. Cada franja resume un segundo.</p>
+            <canvas id="qualityMap" role="img" aria-label="Calidad del seguimiento a lo largo del partido" height="16" style="width:100%;display:block;image-rendering:pixelated"></canvas>
+            <input id="qualityRange" type="range" min="0" value="0" style="width:100%" aria-label="Ir al segundo del vídeo">
+            <p class="small" id="qualityText"></p>
+            <strong class="small" id="qualityGap"></strong>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+              <button class="btn sm" id="qualityPrev">Tramo anterior</button>
+              <button class="btn sm" id="qualityNext">Siguiente sin balón</button>
+              <button class="btn sm" id="qualityLongest">Más largo</button>
+            </div>
+          </details>
           <div class="compare" id="compare"></div>
+          <p class="small muted" id="shapeNote" style="margin-top:8px" hidden></p>
+          <p class="small muted" id="paceNote" style="margin-top:8px" hidden></p>
+          <p class="small muted" id="spaceNote" style="margin-top:8px" hidden></p>
+          <p class="small muted" id="styleNote" style="margin-top:8px" hidden></p>
+          <details class="tramos" id="tramosBox" style="margin:14px 0">
+            <summary style="cursor:pointer"><b>Comparar dos tramos</b> <span class="small muted">· ¿funcionó el cambio?</span></summary>
+            <div class="tramos-form small">
+              <label>Equipo <select class="select" id="tramosTeam" aria-label="Equipo que se compara"><option value="A" class="tname-a">A</option><option value="B" class="tname-b">B</option></select></label>
+              <span>Tramo 1: <input class="input mono" id="t1a" type="number" min="0" step="1" aria-label="Tramo 1, desde el minuto"> – <input class="input mono" id="t1b" type="number" min="0" step="1" aria-label="Tramo 1, hasta el minuto"> min</span>
+              <span>Tramo 2: <input class="input mono" id="t2a" type="number" min="0" step="1" aria-label="Tramo 2, desde el minuto"> – <input class="input mono" id="t2b" type="number" min="0" step="1" aria-label="Tramo 2, hasta el minuto"> min</span>
+            </div>
+            <table class="tramos-tab small"><thead><tr><th></th><th id="t1h">Tramo 1</th><th id="t2h">Tramo 2</th><th>Cambio</th></tr></thead><tbody id="tramosRows"></tbody></table>
+            <p class="small muted" id="tramosNote"></p>
+          </details>
           <p class="small muted" style="margin-top:8px">Tiros: los que llegan a la línea de fondo. Los bloqueados o despejados antes todavía no se cuentan; gol = tiro entre los postes seguido de saque de centro<span id="goalSrcNote"></span>.</p>
         </div>
 
-        <div class="tab-panel" id="tab-players" hidden>
+        <div class="tab-panel" role="tabpanel" id="tab-players" hidden>
           <section class="roles-box" id="rolesBox" hidden></section>
           <div class="roster-bar">
             <span class="small muted" id="rosterInfo">Sin plantilla: pega la lista de cada equipo para poner nombres en un clic.</span>
@@ -182,8 +341,8 @@
             <div class="fix-head"><b>Correcciones de 1 minuto</b> <span class="small muted" id="fixCount"></span>
               <button class="btn sm ghost" type="button" id="fixClose">Cerrar</button></div>
             <p class="small muted">Pizarra duda si los dos jugadores marcados en amarillo son el mismo. Si lo son, sus tramos se juntan en una sola fila.</p>
-            <div class="fix-pair"><figure><canvas id="fixA" width="160" height="240"></canvas><figcaption id="fixCapA"></figcaption></figure>
-              <figure><canvas id="fixB" width="160" height="240"></canvas><figcaption id="fixCapB"></figcaption></figure></div>
+            <div class="fix-pair"><figure><canvas id="fixA" role="img" aria-labelledby="fixCapA" width="160" height="240"></canvas><figcaption id="fixCapA"></figcaption></figure>
+              <figure><canvas id="fixB" role="img" aria-labelledby="fixCapB" width="160" height="240"></canvas><figcaption id="fixCapB"></figcaption></figure></div>
             <p class="small" id="fixHint" style="margin:6px 0 0;color:#eab308"></p>
             <div class="fix-actions"><button class="btn sm primary" type="button" id="fixYes">Sí, es el mismo</button>
               <button class="btn sm" type="button" id="fixNo">No</button><button class="btn sm ghost" type="button" id="fixSkip">No lo sé</button></div>
@@ -199,17 +358,18 @@
           </table>
         </div>
 
-        <div class="tab-panel" id="tab-events" hidden>
+        <div class="tab-panel" role="tabpanel" id="tab-events" hidden>
           <div class="seg filters">
             <button class="seg-btn active" data-filter="all">Todos <span id="cAll"></span></button>
             <button class="seg-btn" data-filter="pass">Pases <span id="cPass"></span></button>
             <button class="seg-btn" data-filter="turnover">Pérdidas <span id="cTurn"></span></button>
           </div>
+          <p class="small muted" id="reviewedNote"></p>
           <div class="events" id="eventsList"></div>
           <p class="muted small note">En el intervalo seleccionado, los más recientes primero. Haz clic en un evento para saltar a él. Los pases y las pérdidas se estiman según qué jugador está más cerca del balón (a menos de 1,5 m), así que conviene comprobar los momentos clave en el vídeo.</p>
         </div>
 
-        <div class="tab-panel" id="tab-phases" hidden>
+        <div class="tab-panel" role="tabpanel" id="tab-phases" hidden>
           <form class="ask" id="askForm" autocomplete="off">
             <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.5 13.5 3 3"/></svg>
             <input class="input" id="askInput" placeholder="Pregúntale al partido: «ataques recibidos en transición», «tiempo en ataque estático»…" aria-label="Pregunta sobre el partido">
@@ -223,7 +383,7 @@
           <p class="muted small note">Fases calculadas con reglas sobre las posiciones medidas, sin inteligencia artificial generativa. La IA local solo traduce tu pregunta a un filtro: la respuesta sale de los datos. Revisa siempre lo que ha entendido y ajusta los filtros si hace falta.</p>
         </div>
 
-        <div class="tab-panel" id="tab-moments" hidden>
+        <div class="tab-panel" role="tabpanel" id="tab-moments" hidden>
           <div class="mom-filters">
             <div class="seg" id="momTeam"></div>
             <div class="seg">
@@ -237,8 +397,7 @@
           <p class="muted small note">Detectados automáticamente a partir de las posiciones medidas, sin inteligencia artificial generativa. Marca cada uno como <b>correcto</b> o <b>no es un fallo</b>: así se afinan los criterios. Solo se evalúan los momentos en que se ve a casi todo el equipo.</p>
         </div>
 
-        <div class="tab-panel" id="tab-context" hidden>
-          <p class="small muted">Lo que no se ve en el vídeo: competición, clasificación, racha, historial y notas. Es opcional: la narración usa lo que haya y no inventa nada. Las frases marcadas <b>(en inglés)</b> se dicen tal cual. Para oír los cambios hay que regenerar la narración.</p>
+        <div class="tab-panel" role="tabpanel" id="tab-context" hidden>
           <form id="profForm" class="ctx-form prof-form">
             <fieldset><legend>Campo y formato</legend>
               <label>Formato<select class="input" name="format">
@@ -264,6 +423,9 @@
               </div>
             </fieldset>
           </form>
+          <details class="more-details" id="ctxDetalles">
+          <summary>Para la narración en inglés (opcional)</summary>
+          <p class="small muted">Solo hace falta si quieres que el partido se narre. Lo que no se ve en el vídeo: competición, clasificación, racha, historial y notas. La narración usa lo que haya y no inventa nada. Las frases marcadas <b>(en inglés)</b> se dicen tal cual. Para oír los cambios hay que regenerar la narración.</p>
           <form id="ctxForm" class="ctx-form">
             <div class="ctx-grid">
               <label>Competición<input class="input" name="competition" maxlength="60" placeholder="Premier League"></label>
@@ -305,9 +467,10 @@
               <span class="small muted" id="ctxInfo"></span>
             </div>
           </form>
+          </details>
         </div>
 
-        <div class="tab-panel" id="tab-export" hidden>
+        <div class="tab-panel" role="tabpanel" id="tab-export" hidden>
           <div class="export-grid">
             <button class="btn" data-export="players">Jugadores (CSV)</button>
             <button class="btn" data-export="roles">Puestos (CSV)</button>
@@ -323,7 +486,29 @@
     </section>
   </main>
   <script src="assets/common.js"></script>
+  <dialog id="passReview" aria-labelledby="reviewTitle">
+    <div class="pr-row"><strong id="reviewTitle">Revisión de pases</strong><span id="prCount"></span>
+      <button class="btn sm" id="prSave">Exportar CSV</button><button class="btn sm" id="prClose">Cerrar</button></div>
+    <div class="pr-row" id="prFilters"><button>Todos</button><button>Datos incompletos</button><button>Pendientes</button></div>
+    <div id="prContent">
+      <video id="prVideo" playsinline controls muted></video>
+      <div class="pr-row"><button id="prPrev">Anterior</button><strong id="prLabel"></strong><button id="prNext">Siguiente</button>
+        <button id="prSlow">Repetir × 0,5</button><button id="prPlay">Repetir × 1</button></div>
+      <p class="small" id="prInfo"></p>
+      <div class="pr-row" id="prVotes"><button>Pendiente</button><button>Pase correcto</button><button>Otra acción</button><button>Jugador erróneo</button><button>No se distingue</button></div>
+    </div>
+    <p id="prEmpty" hidden>Sin pases en este filtro.</p>
+    <p class="small muted" id="prNote"></p>
+  </dialog>
+  <script src="assets/cobertura.js"></script>
+  <script src="assets/notas.js"></script>
+  <script src="assets/revision-pases.js"></script>
+  <script src="assets/continuidad.js"></script>
+  <script src="assets/coach.js"></script>
+  <script src="assets/espacio.js"></script>
+  <script src="assets/proponer-tramos.js"></script>
   <script src="assets/partido.js"></script>
+  <script src="assets/resumen.js"></script>
   <script src="assets/tour.js"></script>
 </body>
 </html>

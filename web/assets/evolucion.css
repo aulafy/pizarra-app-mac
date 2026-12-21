@@ -1,0 +1,130 @@
+#coach{max-width:1220px;margin:auto;padding:22px 4vw 50px;--soft:#18241f;--blue:#8dcaf6}
+#coach h1,#coach h2,#coach p{margin:0}
+#coach h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.04em}
+#coach h2{font-size:17px;font-weight:650;letter-spacing:-.02em}
+#coach p,#coach footer,#coach .legend,#coach label,#groupName,#planState{color:var(--muted);font-size:13px}
+#coach .bar,#coach .line,#coach .row,#coach .head,.legend{display:flex;align-items:center;gap:12px}
+#coach .bar{align-items:end;flex-wrap:wrap}
+#coach .bar label:first-child{flex:2;min-width:190px}
+#coach .bar label,#coach .line label{flex:1;min-width:128px}
+#coach .line,#coach .head{justify-content:space-between}
+#coach .head{margin:22px 0 16px}
+#coach .over{font-size:11px;letter-spacing:.13em;font-weight:750;color:var(--accent)}
+#coach label{display:block;font-weight:550}
+#coach select,#coach input,#coach textarea{display:block;width:100%;margin-top:5px;border:1px solid var(--line-2);background:var(--soft);border-radius:7px;padding:9px;color:var(--text);font-size:14px;resize:vertical}
+#coach button{cursor:pointer}
+#coach button:disabled{opacity:.5;cursor:default}
+#coach .btn{min-height:38px}
+#coach .panel,#metrics article,#coach dialog{background:var(--card);border:1px solid var(--line-2);padding:18px;border-radius:13px;margin:14px 0}
+#metrics,.plan,#coach .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+#metrics article,#coach .grid .panel{margin:0;min-width:0}
+#metrics strong{display:block;font-size:30px;font-weight:620;letter-spacing:-.04em;font-variant-numeric:tabular-nums;margin:4px 0}
+#metrics small,.play small{display:block;color:var(--muted);font-size:12px}
+#metrics article:first-child{background:linear-gradient(115deg,#183624,var(--card));border-color:#416444}
+#metrics article:first-child strong{color:var(--accent)}
+#coach .grid{grid-template-columns:minmax(0,1.28fr) minmax(0,1fr)}
+#coach video{display:block;width:100%;aspect-ratio:16/9;background:#080e0b;margin:14px 0;border-radius:7px}
+#judge{border-top:1px solid var(--line-2);margin-top:12px}
+#judge>*{margin-top:12px}
+#coach .row{flex-wrap:wrap;gap:7px}
+#coach .line:has(label){align-items:end}
+#coach #filter{width:auto;margin:0}
+#plays{margin-top:10px;overflow:auto;max-height:490px}
+#coach .play{display:grid;grid-template-columns:48px 1fr auto;gap:10px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:12px 6px;align-items:center;color:inherit;overflow-wrap:anywhere}
+#coach .play:hover,#coach .play.active{background:var(--soft);border-radius:6px}
+.play time{font:13px var(--mono);color:var(--accent)}
+.play em{font-size:11px;font-style:normal;color:var(--muted)}
+.play em.yes{color:var(--accent)}
+.play em.open{color:#edc278}
+#coach #reviewNote,#coach #quality,#coach #trend,#coach #prompt{margin-top:10px;line-height:1.55}
+#coach #prompt{color:var(--blue)}
+.legend{margin:4px 0 10px;flex-wrap:wrap}
+.legend span:before{content:"";display:inline-block;width:9px;height:9px;background:var(--accent);border-radius:2px;margin-right:6px}
+.legend span:nth-child(2):before{background:var(--blue)}
+.legend span:last-child:before{background:#46544f}
+#bins{display:flex;gap:5px;overflow:auto}
+#bins button{flex:1;min-width:48px;background:transparent;border:1px solid transparent;padding:4px;border-radius:6px;font-size:12px;color:var(--muted)}
+#bins button:hover,#bins button.active{border-color:var(--accent);color:var(--text)}
+#bins i{display:flex;flex-direction:column;height:58px;background:#46544f;border-radius:4px;overflow:hidden;margin-bottom:5px}
+#bins b{background:var(--accent)}#bins b+b{background:var(--blue)}
+.plan{grid-template-columns:repeat(3,1fr);margin-top:16px}
+#history{overflow:auto}
+#history table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:12px;white-space:nowrap}
+#history td,#history th{padding:10px;text-align:right;border-top:1px solid var(--line-2)}
+#history td:first-child,#history th:first-child{text-align:left}
+#history th{font-weight:500;color:var(--muted)}
+#history a{color:var(--accent)}
+#coach dialog{margin:auto;max-width:min(440px,92vw);color:var(--text)}
+#coach dialog>* > *{margin-top:14px!important}
+#coach dialog::backdrop{background:#0009}
+#warning:not(:empty),#message:not(:empty){margin:12px 0;padding:10px;background:#493725;color:#fedfaf;border-radius:6px}
+.paper{display:none}
+@media screen and (max-width:780px){
+ #metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#coach .grid,.plan{grid-template-columns:1fr}
+ #coach .head{align-items:start;flex-wrap:wrap}#coach .panel,#metrics article{padding:13px}
+}
+@page{size:A4;margin:13mm}
+@media print{
+ :root{--text:#14231d;--muted:#43594e;--accent:#24704b;--line-2:#becbc5;--card:white;--line:#cdd8d2}
+ html,body,#coach{background:white!important;color:#14231d!important;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ .screen,.topbar,.plan,#coach .btn,#coach dialog{display:none!important}.paper{display:block}
+ #coach h1{font-size:23px}#coach .head{margin:0 0 10px}#coach .panel,#metrics article{padding:10px;margin:7px 0;break-inside:avoid}
+ #coach .grid{display:block}#coach .plays{break-inside:auto}#metrics{grid-template-columns:repeat(4,1fr);gap:6px}
+ #metrics article:first-child,#coach .play.active{background:#edf5ed}#metrics strong{font-size:22px}
+ #coach #prompt{color:#244752}#coach #plays,#history,#bins{max-height:none;overflow:visible}
+ #coach .play{padding:5px;break-inside:avoid}#coach .play:not(.confirmed){display:none}
+ #coach #printPlan{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+ #coach #history table{font-size:11px;white-space:normal}#history td,#history th{padding:5px}
+ #bins button{min-width:0}#bins i{height:36px}#coach footer{font-size:11px}
+}
+#coach #detail{margin-bottom:14px}
+#coach #detail.personal{grid-template-columns:1fr}
+#coach #detail p{margin-top:11px;font-size:12px}
+.phase,.meter,.tally{display:grid;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.phase{grid-template-columns:1fr auto;margin:12px 0 4px}
+.phase small,.meter span{color:var(--muted)}
+.meter{grid-template-columns:60px 1fr 64px;gap:6px;margin:2px 0}
+.meter div{background:#37453f;height:6px;border-radius:4px;overflow:hidden}
+.meter i{background:var(--accent);height:100%;display:block}
+.phase:nth-child(4)~.meter i{background:var(--blue)}
+.meter b{text-align:right;font-weight:500}
+.tally{grid-template-columns:1.6fr 1fr 1fr;text-align:right;width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:7px 3px;gap:4px}
+.tally>*:first-child{text-align:left}
+.tally strong{color:var(--accent)}
+button.tally:hover{background:var(--soft)}
+div.tally{color:var(--muted);font-size:11px;margin-top:8px}
+@media print{
+ #coach #detail{display:grid;margin-bottom:6px;break-inside:avoid}
+ #coach .meter div{background:#e5ebe8}.meter,.tally,.phase{font-size:11px}
+ #coach #detail p{font-size:10px}#coach .legend span:last-child:before,#bins i{background:#c9d4ce}
+ #coach .panel,#coach .grid .panel{padding:9px}
+}
+
+#coach #suggestion{background:#152a29;border-left:3px solid #6cc3c2;padding:12px 14px;margin-top:12px;border-radius:4px}
+#coach #suggestion p{color:#d7e6e1;margin-top:5px}
+#coach #suggestion button{margin-top:8px}
+#coach .bar select{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#coach #settings p{max-width:390px}
+#coach .play small{overflow-wrap:anywhere}
+@media print{
+ #coach #suggestion{background:#e8f4ef;padding:7px 10px;margin-top:6px}
+ #coach #suggestion p{color:#244752;font-size:12px;margin:2px 0}
+ #coach #suggestion b{font-size:12px}
+ #coach .grid#detail{grid-template-columns:1.2fr 1fr}
+ #coach .grid#detail.personal{grid-template-columns:1fr}
+ #coach #printPlan{font-size:12px}
+ #coach .plays{break-inside:auto}
+ #history a{color:inherit;text-decoration:none}
+ #coach #history{font-size:11px}
+ #coach footer{color:#4b6158}
+}
+@media print{
+ #coach .panel:has(#history:empty),#coach .plays:not(:has(.confirmed)),#coach #prompt:has(+.plan){display:none}
+ #coach #suggestion[hidden]+#prompt{display:block}
+ #coach .panel:has(#history){break-inside:auto}
+ #history tr{break-inside:avoid}
+ #coach #plays{max-height:none;overflow:visible}
+}
+#coach #csv,#coach #checkGoal{margin-top:12px}
+#coach #assessment{max-width:320px}
+@media print{#coach #assessment{background:white;border:none;padding:0;appearance:none}}

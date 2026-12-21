@@ -36,7 +36,12 @@ def report(clip: str) -> dict:
              esperados=expected, fotogramas_con_jugadores=round(len(per) / max(1, n), 2),
              balon_medido=meta.get("ball_measured_pct"), balon_situado=meta.get("ball_located_pct"),
              equipo_A=round(float(teams.get("A", 0)), 2), identidades_por_jugador=round(ids / expected, 1))
+    from analytics.encuadre import encuadre
+    enc = meta.get("encuadre") or encuadre(pd.read_csv(out / "detections.csv", usecols=["y1", "y2"]), meta["height"])
+    r["altura_jugador"] = enc["altura_jugador"]
     why = []
+    if enc["cercano"]:
+        why.append("plano demasiado cercano (cámara en mano o a ras de campo): no sirve para métricas")
     if cc.get("label") in ("mala", "dudosa"):
         why.append(f"calibración {cc.get('label')}")
     if r["jug_p90"] < 0.5 * expected:

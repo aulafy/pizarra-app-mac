@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch Line Labeller</title>
+<style>
+  :root{
+    --bg:#0d0f14; --panel:#151a22; --panel2:#1c222c; --line:#2a323f;
+    --txt:#dce3ee; --dim:#8b95a7; --acc:#4ea1ff;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--txt);font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #app{display:flex;flex-direction:column;height:100%}
+  #bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+  button,.btn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font:inherit;cursor:pointer;user-select:none}
+  button:hover:not(:disabled),.btn:hover{background:#28313f;border-color:#3a4657}
+  button:disabled{opacity:.4;cursor:default}
+  select,input[type=number]{background:#0f141b;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font:inherit}
+  .fld{display:inline-flex;align-items:center;gap:6px;color:var(--dim)}
+  .sep{width:1px;height:20px;background:var(--line);margin:0 2px}
+  #counter{font-variant-numeric:tabular-nums;color:var(--dim);min-width:54px;text-align:center}
+  #fileName{color:var(--txt);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+  main{flex:1;display:flex;min-height:0}
+  #stage{flex:1;min-width:0;position:relative;overflow:hidden}
+  #cv{position:absolute;inset:0;display:block;touch-action:none;cursor:crosshair}
+  #help{width:252px;flex:none;background:#11151c;border-left:1px solid var(--line);padding:12px 14px;overflow:auto}
+  #help h3{margin:0 0 8px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+  #help dl{margin:0 0 16px;display:grid;grid-template-columns:auto 1fr;gap:5px 10px;font-size:12px}
+  #help dt{color:var(--acc);font-family:ui-monospace,Menlo,Consolas,monospace;white-space:nowrap}
+  #help dd{margin:0;color:var(--dim)}
+  .legend{display:flex;flex-direction:column;gap:5px;font-size:12px}
+  .legend div{display:flex;align-items:center;gap:8px;color:var(--dim)}
+  .sw{width:12px;height:12px;border-radius:3px;flex:none}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="bar">
+    <label class="btn">Open images<input id="fileInput" type="file" accept="image/*" multiple hidden></label>
+    <span class="sep"></span>
+    <label class="fld">Class
+      <select id="classSel">
+        <option value="1">1 · Touchline</option>
+        <option value="2">2 · Goal line</option>
+        <option value="3">3 · Halfway line</option>
+        <option value="4">4 · Penalty box</option>
+        <option value="5">5 · Goal box</option>
+        <option value="6">6 · Centre circle</option>
+        <option value="7">7 · Penalty arc</option>
+        <option value="8">8 · Other line</option>
+        <option value="9">9 · Not sure</option>
+      </select>
+    </label>
+    <span class="sep"></span>
+    <button id="prevBtn">◀ Prev</button>
+    <span id="counter">0 / 0</span>
+    <button id="nextBtn">Next ▶</button>
+    <span id="fileName">No image</span>
+    <span class="sep"></span>
+    <label class="fld">Mask px <input id="thick" type="number" value="3" min="1" max="60" step="1" style="width:62px"></label>
+    <button id="exportBtn">Export JSON</button>
+    <label class="btn">Import JSON<input id="importInput" type="file" accept="application/json,.json" hidden></label>
+    <button id="maskBtn">Export mask</button>
+  </header>
+  <main>
+    <div id="stage"><canvas id="cv"></canvas></div>
+    <aside id="help">
+      <h3>Shortcuts</h3>
+      <dl>
+        <dt>Click</dt><dd>add point / start line</dd>
+        <dt>Enter</dt><dd>finish line (or double-click)</dd>
+        <dt>Esc</dt><dd>cancel line / deselect</dd>
+        <dt>Backspace</dt><dd>remove last point</dd>
+        <dt>1 – 9</dt><dd>choose class</dd>
+        <dt>Click line</dt><dd>select it</dd>
+        <dt>Delete</dt><dd>remove selected line</dd>
+        <dt>A / D</dt><dd>previous / next image</dd>
+        <dt>← / →</dt><dd>previous / next image</dd>
+        <dt>Wheel</dt><dd>zoom at cursor</dd>
+        <dt>Right-drag</dt><dd>pan</dd>
+        <dt>Space+drag</dt><dd>pan</dd>
+      </dl>
+      <h3>Classes</h3>
+      <div class="legend" id="legend"></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- classes ---------- */
+  const CLASSES = {
+    1:{name:'Touchline',     color:'#ff5b5b'},
+    2:{name:'Goal line',     color:'#4ade80'},
+    3:{name:'Halfway line',  color:'#60a5fa'},
+    4:{name:'Penalty box',   color:'#fbbf24'},
+    5:{name:'Goal box',      color:'#f472b6'},
+    6:{name:'Centre circle', color:'#22d3ee'},
+    7:{name:'Penalty arc',   color:'#a78bfa'},
+    8:{name:'Other line',    color:'#e5e7eb'},
+    9:{name:'Not sure',      color:'#8a8f98'}
+  };
+
+  /* ---------- dom ---------- */
+  const cv         = document.getElementById('cv');
+  const ctx        = cv.getContext('2d');
+  const classSel   = document.getElementById('classSel');
+  const thickInput = document.getElementById('thick');
+  const counterEl  = document.getElementById('counter');
+  const fileNameEl = document.getElementById('fileName');
+  const prevBtn    = document.getElementById('prevBtn');
+  const nextBtn    = document.getElementById('nextBtn');
+  const fileInput  = document.getElementById('fileInput');
+  const importInput= document.getElementById('importInput');
+
+  /* ---------- state ---------- */
+  const STORE_KEY = 'pitchLineLabeller.v1';
+  let labels = {};
+  try { labels = JSON.parse(localStorage.getItem(STORE_KEY) || '{}') || {}; } catch(e){ labels = {}; }
+
+  let images = [];            // {name, img, w, h}
+  let cur = -1;               // index into images
+  let view = {scale:1, tx:0, ty:0};
+  let drawing = null;         // {cls, pts:[[x,y],...]}  (image coords)
+  let selected = null;        // index into current image's lines
+  let mouseWorld = null;
+  let spaceDown = false;
+  let panning = false, panStart = null;
+
+  const DPR = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  let cw = 0, ch = 0;
+
+  /* ---------- helpers ---------- */
+  function currentImage(){ return (cur >= 0 && cur < images.length) ? images[cur] : null; }
+  function currentClass(){ return parseInt(classSel.value, 10) || 1; }
+  function clamp(v,a,b){ return v < a ? a : (v > b ? b : v); }
+
+  function persist(){
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(labels)); } catch(e){}
+  }
+
+  function ensureLabel(name, w, h){
+    if(!labels[name]) labels[name] = {width:w, height:h, lines:[]};
+    else { labels[name].width = w; labels[name].height = h; }
+    return labels[name];
+  }
+
+  function distToSeg(px,py, ax,ay, bx,by){
+    const dx = bx-ax, dy = by-ay;
+    const len2 = dx*dx + dy*dy;
+    let t = 0;
+    if(len2 > 0) t = clamp(((px-ax)*dx + (py-ay)*dy)/len2, 0, 1);
+    const cx = ax + t*dx, cy = ay + t*dy;
+    return Math.hypot(px-cx, py-cy);
+  }
+
+  function screenPos(e){
+    const r = cv.getBoundingClientRect();
+    return {x: e.clientX - r.left, y: e.clientY - r.top};
+  }
+  function screenToWorld(sx, sy){
+    return {x:(sx - view.tx)/view.scale, y:(sy - view.ty)/view.scale};
+  }
+
+  function downloadBlob(blob, name){
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    a.href = url; a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+
+  /* ---------- canvas sizing ---------- */
+  function resize(){
+    const r = cv.parentElement.getBoundingClientRect();
+    cw = Math.max(1, Math.floor(r.width));
+    ch = Math.max(1, Math.floor(r.height));
+    cv.width  = Math.floor(cw * DPR);
+    cv.height = Math.floor(ch * DPR);
+    cv.style.width  = cw + 'px';
+    cv.style.height = ch + 'px';
+    draw();
+  }
+  window.addEventListener('resize', resize);
+
+  /* ---------- view ---------- */
+  function fitView(){
+    const im = currentImage();
+    if(!im) return;
+    const pad = 24;
+    const s = Math.min((cw - pad*2)/im.w, (ch - pad*2)/im.h);
+    view.scale = Math.max(0.01, s);
+    view.tx = (cw - im.w*view.scale)/2;
+    view.ty = (ch - im.h*view.scale)/2;
+  }
+
+  /* ---------- drawing ---------- */
+  function strokePolyline(pts){
+    ctx.beginPath();
+    for(let i=0;i<pts.length;i++){
+      if(i === 0) ctx.moveTo(pts[i][0], pts[i][1]);
+      else ctx.lineTo(pts[i][0], pts[i][1]);
+    }
+    ctx.stroke();
+  }
+
+  function draw(){
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    ctx.fillStyle = '#0b0d12';
+    ctx.fillRect(0,0,cw,ch);
+
+    const im = currentImage();
+    if(!im){
+      ctx.fillStyle = '#5b6474';
+      ctx.font = '14px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Open one or more pitch images to start labelling', cw/2, ch/2);
+      return;
+    }
+
+    ctx.save();
+    ctx.translate(view.tx, view.ty);
+    ctx.scale(view.scale, view.scale);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(im.img, 0, 0, im.w, im.h);
+
+    const s = view.scale;
+    const lab = labels[im.name];
+    ctx.lineJoin = 'round';
+    ctx.lineCap  = 'round';
+
+    if(lab){
+      for(let i=0;i<lab.lines.length;i++){
+        const ln = lab.lines[i];
+        if(ln.pts.length < 2) continue;
+        const isSel = (i === selected);
+        if(isSel){
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = 9/s;
+          strokePolyline(ln.pts);
+        }
+        ctx.strokeStyle = (CLASSES[ln.cls] || CLASSES[8]).color;
+        ctx.lineWidth = (isSel ? 5 : 2.5)/s;
+        strokePolyline(ln.pts);
+        if(isSel){
+          ctx.fillStyle = '#fff';
+          for(const p of ln.pts){
+            ctx.beginPath();
+            ctx.arc(p[0], p[1], 4/s, 0, Math.PI*2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    if(drawing){
+      const col = (CLASSES[drawing.cls] || CLASSES[8]).color;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.5/s;
+      if(drawing.pts.length > 1) strokePolyline(drawing.pts);
+
+      const last = drawing.pts[drawing.pts.length-1];
+      if(mouseWorld && last){
+        ctx.save();
+        ctx.setLineDash([6/s, 5/s]);
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(last[0], last[1]);
+        ctx.lineTo(mouseWorld.x, mouseWorld.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.fillStyle = col;
+      for(let i=0;i<drawing.pts.length;i++){
+        const p = drawing.pts[i];
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], (i === 0 ? 5 : 4)/s, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /* ---------- image loading ---------- */
+  function loadImageEl(url){
+    return new Promise(function(res, rej){
+      const im = new Image();
+      im.onload = function(){ res(im); };
+      im.onerror = rej;
+      im.src = url;
+    });
+  }
+
+  async function loadFiles(fileList){
+    const arr = Array.prototype.slice.call(fileList);
+    for(const f of arr){
+      if(!f.type || f.type.indexOf('image') !== 0) {
+        if(!/\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name)) continue;
+      }
+      const url = URL.createObjectURL(f);
+      try{
+        const img = await loadImageEl(url);
+        images.push({name:f.name, img:img, w:img.naturalWidth, h:img.naturalHeight});
+      }catch(err){
+        URL.revokeObjectURL(url);
+        console.warn('Could not load', f.name);
+      }
+    }
+    if(cur < 0 && images.length){
+      cur = 0;
+      fitView();
+    }
+    updateUI();
+    draw();
+  }
+
+  /* ---------- ui ---------- */
+  function updateUI(){
+    counterEl.textContent = images.length ? (cur+1) + ' / ' + images.length : '0 / 0';
+    const im = currentImage();
+    fileNameEl.textContent = im ? im.name : 'No image';
+    prevBtn.disabled = cur <= 0;
+    nextBtn.disabled = cur < 0 || cur >= images.length - 1;
+  }
+
+  function goTo(idx){
+    if(idx < 0 || idx >= images.length || idx === cur) return;
+    cur = idx;
+    drawing = null;
+    selected = null;
+    mouseWorld = null;
+    fitView();
+    updateUI();
+    draw();
+  }
+  function prevImage(){ goTo(cur - 1); }
+  function nextImage(){ goTo(cur + 1); }
+
+  function setClass(n){
+    if(!CLASSES[n]) return;
+    classSel.value = String(n);
+    if(drawing) drawing.cls = n;
+    draw();
+  }
+
+  /* ---------- editing ---------- */
+  function hitTest(wx, wy){
+    const im = currentImage();
+    if(!im) return -1;
+    const lab = labels[im.name];
+    if(!lab) return -1;
+    const thresh = 8 / view.scale;
+    let best = -1, bestD = Infinity;
+    for(let i=0;i<lab.lines.length;i++){
+      const pts = lab.lines[i].pts;
+      for(let j=0;j<pts.length-1;j++){
+        const d = distToSeg(wx, wy, pts[j][0], pts[j][1], pts[j+1][0], pts[j+1][1]);
+        if(d < thresh && d < bestD){ bestD = d; best = i; }
+      }
+    }
+    return best;
+  }
+
+  function finishDrawing(){
+    if(!drawing) return;
+    if(drawing.pts.length >= 2){
+      const im = currentImage();
+      if(im){
+        const lab = ensureLabel(im.name, im.w, im.h);
+        lab.lines.push({
+          cls: drawing.cls,
+          pts: drawing.pts.map(function(p){
+            return [Math.round(p[0]*100)/100, Math.round(p[1]*100)/100];
+          })
+        });
+        persist();
+      }
+    }
+    drawing = null;
+    draw();
+  }
+
+  function cancelDrawing(){
+    if(drawing){ drawing = null; draw(); }
+    else if(selected !== null){ selected = null; draw(); }
+  }
+
+  function deleteSelected(){
+    const im = currentImage();
+    if(!im || selected === null) return;
+    const lab = labels[im.name];
+    if(lab && selected < lab.lines.length){
+      lab.lines.splice(selected, 1);
+      selected = null;
+      persist();
+      draw();
+    }
+  }
+
+  /* ---------- pointer ---------- */
+  cv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+  cv.addEventListener('pointerdown', function(e){
+    if(!currentImage()) return;
+    try { cv.setPointerCapture(e.pointerId); } catch(err){}
+
+    if(e.button === 2 || e.button === 1 || (e.button === 0 && spaceDown)){
+      panning = true;
+      panStart = {x:e.clientX, y:e.clientY, tx:view.tx, ty:view.ty};
+      cv.style.cursor = 'grabbing';
+      e.preventDefault();
+      return;
+    }
+    if(e.button !== 0) return;
+
+    const p = screenPos(e);
+    const w = screenToWorld(p.x, p.y);
+    mouseWorld = w;
+
+    if(drawing){
+      const last = drawing.pts[drawing.pts.length-1];
+      if(Math.hypot(w.x-last[0], w.y-last[1]) * view.scale > 2){
+        drawing.pts.push([w.x, w.y]);
+        draw();
+      }
+      return;
+    }
+
+    const hit = hitTest(w.x, w.y);
+    if(hit >= 0){
+      selected = hit;
+      draw();
+      return;
+    }
+
+    selected = null;
+    drawing = {cls: currentClass(), pts: [[w.x, w.y]]};
+    draw();
+  });
+
+  cv.addEventListener('pointermove', function(e){
+    const p = screenPos(e);
+    mouseWorld = screenToWorld(p.x, p.y);
+
+    if(panning && panStart){
+      view.tx = panStart.tx + (e.clientX - panStart.x);
+      view.ty = panStart.ty + (e.clientY - panStart.y);
+      draw();
+      return;
+    }
+    if(drawing) draw();
+  });
+
+  function endPan(e){
+    if(panning){
+      panning = false;
+      panStart = null;
+      cv.style.cursor = spaceDown ? 'grab' : 'crosshair';
+    }
+    try { if(e && e.pointerId != null) cv.releasePointerCapture(e.pointerId); } catch(err){}
+  }
+  cv.addEventListener('pointerup', endPan);
+  cv.addEventListener('pointercancel', endPan);
+
+  cv.addEventListener('dblclick', function(e){
+    if(drawing) finishDrawing();
+  });
+
+  cv.addEventListener('wheel', function(e){
+    if(!currentImage()) return;
+    e.preventDefault();
+    const p = screenPos(e);
+    const before = screenToWorld(p.x, p.y);
+    const factor = Math.exp(-e.deltaY * 0.0015);
+    const ns = clamp(view.scale * factor, 0.05, 60);
+    view.scale = ns;
+    view.tx = p.x - before.x * ns;
+    view.ty = p.y - before.y * ns;
+    draw();
+  }, {passive:false});
+
+  /* ---------- keyboard ---------- */
+  window.addEventListener('keydown', function(e){
+    const t = e.target;
+    const tag = t && t.tagName;
+    if(tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'){
+      if(e.key === 'Escape') t.blur();
+      return;
+    }
+
+    if(e.code === 'Space'){ spaceDown = true; cv.style.cursor = 'grab'; e.preventDefault(); return; }
+
+    if(e.key === 'Enter'){ e.preventDefault(); finishDrawing(); return; }
+    if(e.key === 'Escape'){ e.preventDefault(); cancelDrawing(); return; }
+    if(e.key === 'Backspace'){
+      e.preventDefault();
+      if(drawing){
+        drawing.pts.pop();
+        if(!drawing.pts.length) drawing = null;
+        draw();
+      }
+      return;
+    }
+    if(e.key === 'Delete'){
+      e.preventDefault();
+      deleteSelected();
+      return;
+    }
+    if(e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft'){ e.preventDefault(); prevImage(); return; }
+    if(e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight'){ e.preventDefault(); nextImage(); return; }
+    if(/^[1-9]$/.test(e.key)){ e.preventDefault(); setClass(parseInt(e.key,10)); return; }
+  });
+
+  window.addEventListener('keyup', function(e){
+    if(e.code === 'Space'){
+      spaceDown = false;
+      if(!panning) cv.style.cursor = 'crosshair';
+    }
+  });
+
+  /* ---------- toolbar ---------- */
+  fileInput.addEventListener('change', function(e){
+    const files = Array.prototype.slice.call(e.target.files || []);
+    e.target.value = '';
+    if(files.length) loadFiles(files);
+  });
+
+  classSel.addEventListener('change', function(){
+    if(drawing) drawing.cls = currentClass();
+    draw();
+    classSel.blur();
+  });
+
+  prevBtn.addEventListener('click', prevImage);
+  nextBtn.addEventListener('click', nextImage);
+
+  document.getElementById('exportBtn').addEventListener('click', function(){
+    const out = {};
+    for(const name in labels){
+      const l = labels[name];
+      if(!l || !l.lines || !l.lines.length) continue;
+      out[name] = {
+        width: l.width,
+        height: l.height,
+        lines: l.lines.map(function(x){
+          return {cls: x.cls, pts: x.pts.map(function(p){ return [p[0], p[1]]; })};
+        })
+      };
+    }
+    downloadBlob(new Blob([JSON.stringify(out, null, 2)], {type:'application/json'}), 'pitch-labels.json');
+  });
+
+  importInput.addEventListener('change', function(e){
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if(!f) return;
+    const reader = new FileReader();
+    reader.onload = function(){
+      try{
+        const data = JSON.parse(String(reader.result));
+        for(const k in data){
+          const v = data[k];
+          if(!v || !Array.isArray(v.lines)) continue;
+          labels[k] = {
+            width: Number(v.width) || 0,
+            height: Number(v.height) || 0,
+            lines: v.lines.map(function(l){
+              const pts = (l.pts || []).map(function(p){ return [Number(p[0]), Number(p[1])]; });
+              return {cls: Number(l.cls) || 8, pts: pts};
+            })
+          };
+        }
+        persist();
+        selected = null;
+        draw();
+      }catch(err){
+        alert('Could not parse JSON file.');
+      }
+    };
+    reader.readAsText(f);
+  });
+
+  document.getElementById('maskBtn').addEventListener('click', function(){
+    const im = currentImage();
+    if(!im){ alert('No image open.'); return; }
+    const th = Math.max(1, Math.round(Number(thickInput.value) || 3));
+
+    const c = document.createElement('canvas');
+    c.width = im.w; c.height = im.h;
+    const g = c.getContext('2d');
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, c.width, c.height);
+    g.strokeStyle = '#fff';
+    g.lineWidth = th;
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+
+    const lab = labels[im.name];
+    if(lab){
+      for(const ln of lab.lines){
+        if(ln.pts.length < 2) continue;
+        g.beginPath();
+        for(let i=0;i<ln.pts.length;i++){
+          if(i === 0) g.moveTo(ln.pts[i][0], ln.pts[i][1]);
+          else g.lineTo(ln.pts[i][0], ln.pts[i][1]);
+        }
+        g.stroke();
+      }
+    }
+
+    const base = im.name.replace(/\.[^.]+$/, '');
+    c.toBlob(function(b){
+      if(b) downloadBlob(b, base + '_mask.png');
+    }, 'image/png');
+  });
+
+  /* ---------- legend ---------- */
+  (function buildLegend(){
+    const el = document.getElementById('legend');
+    for(let i=1;i<=9;i++){
+      const row = document.createElement('div');
+      const sw = document.createElement('span');
+      sw.className = 'sw';
+      sw.style.background = CLASSES[i].color;
+      const tx = document.createElement('span');
+      tx.textContent = i + ' · ' + CLASSES[i].name;
+      row.appendChild(sw);
+      row.appendChild(tx);
+      el.appendChild(row);
+    }
+  })();
+
+  /* ---------- init ---------- */
+  resize();
+  updateUI();
+  draw();
+})();
+</script>
+</body>
+</html>

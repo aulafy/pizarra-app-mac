@@ -19,6 +19,24 @@ here.*
 
 ## Español
 
+### 0.10.0 · en desarrollo (rama principal; todavía sin `Pizarra.dmg`)
+**Pizarra está en desarrollo continuo.** Desde el 21-12-2026 todas las mejoras del análisis se publican aquí, también
+los bancos de prueba con los que las medimos.
+- **Biblioteca:** partidos grabados en varios archivos, tiempo restante, cancelar un análisis y conservar el anterior
+  si el nuevo falla; aviso antes de quedarse sin disco.
+- **Cuaderno técnico** compartido para pases, notas de jugadores y planes, con copia diaria y recuperación automática.
+- **Páginas nuevas:** revisar equipos, seguir la temporada y revisar los pases uno a uno contra el vídeo.
+- **Hoja para el primer entrenador** en el informe (conclusiones, mantener, corregir, jugadas clave con enlace al
+  momento) y PDF breve.
+- **Calibración guiada**, vídeos de resumen y exportación de un partido en un solo archivo.
+- **Cifras más claras:** la posesión y los datos por jugador dicen cuánto vídeo cubren; si falta una gráfica o una
+  cifra, el informe explica por qué. Comparar dos periodos en el resumen.
+- **Detección:** se descartan coches y otros objetos anchos que el detector confundía con jugadores.
+- **Dorsales:** segundo lector opcional con Molmo3 (Ollama, Apache-2.0) para los casos dudosos; solo acepta un número
+  que también vio el lector propio.
+- **Herramientas de medida:** comparador de detectores con la verdad de SoccerTrack (jugadores y balón) y banco de
+  jugadores que salen de cámara.
+
 ### 0.9.5 · 01-12-2026 · análisis del movimiento (experimental)
 - **Análisis del movimiento · experimental** (botón «Movimiento» en el partido): elige un tramo corto en el que un
   jugador se vea grande y obtén un informe local con su esqueleto sobre el vídeo, ángulos de rodilla, cadera y
@@ -87,6 +105,23 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 ---
 
 ## English
+
+### 0.10.0 · in development (main branch; no `Pizarra.dmg` yet)
+**Pizarra is under continuous development.** From 21 Dec 2026 every improvement to the analysis is published here,
+including the benchmarks we measure it with.
+- **Library:** matches recorded in several files, time left, cancel an analysis and keep the previous one if the new
+  one fails; a warning before you run out of disk space.
+- **Shared coach's notebook** for passes, player notes and plans, with a daily backup and automatic recovery.
+- **New pages:** review teams, follow the season, and check passes one by one against the video.
+- **Sheet for the head coach** in the report (conclusions, keep, fix, key moments linking to the video) and a short PDF.
+- **Guided calibration**, highlight videos and one-file match export.
+- **Clearer figures:** possession and player data say how much of the video they cover; when a chart or figure is
+  missing, the report says why. Compare two periods in the summary.
+- **Detection:** cars and other wide objects the detector mistook for players are dropped.
+- **Shirt numbers:** optional second reader with Molmo3 (Ollama, Apache-2.0) for doubtful cases; it only accepts a
+  number our own reader also saw.
+- **Measuring tools:** detector comparison against SoccerTrack ground truth (players and ball) and a benchmark for
+  players who leave the camera view.
 
 ### 0.9.5 · 1 Dec 2026 · movement analysis (experimental)
 - **Movement analysis · experimental** ("Movement" button on the match page): pick a short stretch where a player

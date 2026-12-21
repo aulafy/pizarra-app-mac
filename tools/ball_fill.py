@@ -27,6 +27,7 @@ MAX_GAP_S, WIN, ZOOM, CONF = 2.0, 320, 2.0, 0.08
 
 ap = argparse.ArgumentParser(); ap.add_argument("clip"); ap.add_argument("--no-recompute", action="store_true")
 ap.add_argument("--stride", type=int, default=1)
+ap.add_argument("--no-wasb", action="store_true", help="sin la segunda opinión de WASB")
 a = ap.parse_args()
 out = ROOT / "output" / a.clip
 meta = json.loads((out / "meta.json").read_text())
@@ -52,6 +53,12 @@ for i in range(len(fr) - 1):
 print(f"detecciones {len(fr)} · fotogramas a buscar {len(need)}", flush=True)
 
 det, _, det_kw, _, backend = PL.load_models(PL.Settings())
+# segunda opinión (analytics/wasb.py): solo si están sus pesos en models/ (no se distribuyen todavía)
+from analytics.wasb import WasbBall  # noqa: E402
+wasb = WasbBall() if WasbBall.available() and not a.no_wasb else None
+WASB_MIN = 0.3
+n_wasb = 0
+buf = {}                                                  # fotogramas recientes para WASB (t-2, t-1)
 cap = cv2.VideoCapture(str(ROOT / "uploads" / f"{a.clip}.mp4"))
 rows, cur, t0 = [], -1, time.time()
 _last_pct = -1
@@ -63,26 +70,48 @@ for i_need, f in enumerate(sorted(need)):
         if not cap.grab():
             break
         cur += 1
+        if wasb is not None and f - 2 <= cur < f:                 # WASB mira los dos anteriores
+            ok_, im_ = cap.retrieve()
+            if ok_:
+                buf[cur] = im_
     ok, img = cap.retrieve()
     if not ok:
         continue
+    buf[f] = img
+    for k_ in [k_ for k_ in buf if k_ < f - 2]:
+        del buf[k_]
     px, py, dk = need[f]
+    radius = 25 + 6 * dk                                  # cuanto más lejos de lo conocido, más margen
+
+    def second_opinion():
+        """El detector no ha encontrado nada válido: WASB en la misma zona con t-2, t-1, t."""
+        global n_wasb
+        if wasb is None or (f - 1) not in buf or (f - 2) not in buf:
+            return
+        res = wasb.find([buf[f - 2], buf[f - 1], img], px, py)
+        if res is None or res[2] < WASB_MIN or np.hypot(res[0] - px, res[1] - py) > radius:
+            return
+        j = np.searchsorted(hframes, f); j = min(max(j, 0), len(hframes) - 1)
+        H = homs.loc[hframes[j], hcols].to_numpy(float).reshape(3, 3)
+        q = H @ np.array([res[0], res[1], 1.0])
+        rows.append(dict(frame=f, x_px=float(res[0]), y_px=float(res[1]), x=float(q[0] / q[2]), y=float(q[1] / q[2]),
+                         conf=float(res[2]), src="wasb"))
+        n_wasb += 1
     x0 = int(np.clip(px - WIN / 2, 0, IW - WIN)); y0 = int(np.clip(py - WIN / 2, 0, IH - WIN))
     crop = cv2.resize(img[y0:y0 + WIN, x0:x0 + WIN], None, fx=ZOOM, fy=ZOOM, interpolation=cv2.INTER_CUBIC)
     r = det(crop, conf=CONF, verbose=False, **det_kw)[0]
     if r.boxes is None or not len(r.boxes):
-        continue
+        second_opinion(); continue
     b = r.boxes.xyxy.cpu().numpy() / ZOOM; c = r.boxes.cls.cpu().numpy().astype(int); s = r.boxes.conf.cpu().numpy()
     keep = c == PL.BALL if hasattr(PL, "BALL") else c == 0
     if not keep.any():
-        continue
+        second_opinion(); continue
     b, s = b[keep], s[keep]
     cx = (b[:, 0] + b[:, 2]) / 2 + x0; cy = (b[:, 1] + b[:, 3]) / 2 + y0
     d = np.hypot(cx - px, cy - py)
-    radius = 25 + 6 * dk                                  # cuanto más lejos de lo conocido, más margen
     ok_ = d <= radius
     if not ok_.any():
-        continue
+        second_opinion(); continue
     k = int(np.argmax(np.where(ok_, s - d / (4 * radius), -1)))
     j = np.searchsorted(hframes, f); j = min(max(j, 0), len(hframes) - 1)
     H = homs.loc[hframes[j], hcols].to_numpy(float).reshape(3, 3)
@@ -94,7 +123,7 @@ for i_need, f in enumerate(sorted(need)):
 new = pd.concat([raw.assign(src="det"), pd.DataFrame(rows)], ignore_index=True).sort_values("frame")
 new.to_csv(out / "ball_raw.csv", index=False)
 print(f"balón: {len(fr)} → {len(new)} fotogramas ({100 * len(new) / meta['frames']:.0f} % del vídeo) · "
-      f"recuperados {len(rows)} de {len(need)} buscados · {time.time() - t0:.0f} s", flush=True)
+      f"recuperados {len(rows)} de {len(need)} buscados (WASB: {n_wasb}) · {time.time() - t0:.0f} s", flush=True)
 if not a.no_recompute:
     video = ROOT / "uploads" / f"{a.clip}.mp4"
     subprocess.run([sys.executable, "analyze.py", str(video), "--reuse", "--no-auto-anchor"], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)

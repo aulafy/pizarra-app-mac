@@ -128,7 +128,10 @@ for key, ti, cur in jobs:
         need[f].append((key, b))
 crops = defaultdict(list)
 crop_f = defaultdict(list)                                   # fotograma de cada recorte (para el tramo del número)
-cap = cv2.VideoCapture(meta["video_path"])
+_vp = Path(meta["video_path"]) if Path(meta["video_path"]).is_absolute() else ROOT / meta["video_path"]
+if not _vp.exists():                                         # en otro Mac (tools/dorsales_cluster.py): copia en web/data
+    _vp = ROOT / "web" / "data" / f"{a.clip}.mp4"
+cap = cv2.VideoCapture(str(_vp))
 for f in sorted(need):
     cap.set(cv2.CAP_PROP_POS_FRAMES, f)
     ok, img = cap.read()

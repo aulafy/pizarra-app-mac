@@ -109,11 +109,11 @@ def run() -> dict:
             H = None
             if len(kp.xy):
                 conf = kp.confidence[0] if kp.confidence is not None else np.ones(len(kp.xy[0]))
-                pts = kp.xy[0]
+                kxy = kp.xy[0]          # puntos vistos en la imagen (no confundir con pts, los del campo)
                 if fix:
                     from analytics.circlefix import drop_border, refine
-                    conf = drop_border(pts, conf, (img.shape[1], img.shape[0])); pts = refine(img, pts, conf)
-                H = hom._estimate(pts, conf, (img.shape[1], img.shape[0]))
+                    conf = drop_border(kxy, conf, (img.shape[1], img.shape[0])); kxy = refine(img, kxy, conf)
+                H = hom._estimate(kxy, conf, (img.shape[1], img.shape[0]))
             frames += 1
             if H is None:
                 fails += 1; continue

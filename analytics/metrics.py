@@ -22,11 +22,13 @@ SPRINT_MIN_S = 1.0
 MAX_KMH = 38.0           # por encima = ruido de homografía/ID, no se cuenta
 MIN_TRACK_FRAMES = 10
 GK_WINDOW = 7500          # ±5 min a 25 fps alrededor del centro del tramo del portero
-MAX_GAP_FRAMES = 5       # huecos más cortos se interpolan dentro de un track (como medidos)
+MAX_GAP_FRAMES = 5       # huecos breves para suavizado, siempre marcados como estimados
 EST_GAP_S = 6.0          # huecos hasta esto: posición estimada (marcada, no cuenta en métricas)
 SPEED_EDGE_S = 0.4       # en los extremos de cada tramo seguido la velocidad no es fiable (el suavizado no tiene datos a
                          # un lado y la derivada se dispara): ahí no se cuenta. En tramos cortos pesaba mucho (amateur).
 BALL_GAP_FRAMES = 12
+POSSESSION_EVIDENCE_S = .75  # máximo sin proximidad medida al poseedor
+POSSESSION_MARGIN_M = .35   # diferencias menores entre candidatos son ambiguas
 POSSESSION_M = 1.5
 POSSESSION_MIN_FRAMES = 3
 STATIC_OBJ_S = 8.0       # objeto fijo: ≥ 8 s quieto en total…
@@ -36,7 +38,7 @@ POSSESSION_FREE_M = 5.0  # balón "suelto": nadie a menos de esto
 POSSESSION_BLIND_S = 15.0  # sin ver el balón más de esto: "sin dueño" (antes se arrastraba indefinidamente)
 MAX_PASS_GAP_S = 4.0
 MAX_PASS_MS = 35.0       # ni el pase más fuerte va más rápido de media
-MIN_PASS_M = 3.0         # un pase mueve el balón al menos esto (si no, es el balón entre dos compañeros pegados)
+MIN_PASS_M = 2.0         # un pase mueve el balón al menos esto (si no, es el balón entre dos compañeros pegados); con 3 m, la escala corta de la calibración tiraba pases reales de 5-6 m (gemelo, 4,2 s)
 
 
 def canonical_orientation(homs, meta, pitch):
@@ -158,7 +160,8 @@ OUTSIDE_M = 1.0             # mediana de la posición a más de esto por fuera d
 
 
 def assign_roles_and_teams(dets: pd.DataFrame, half_x: float = 52.5, length: float | None = None,
-                           width: float | None = None) -> pd.DataFrame:
+                           width: float | None = None, colors: dict | None = None,
+                           report: dict | None = None) -> pd.DataFrame:
     """Un rol y un equipo por track (votación sobre todos sus frames)."""
     g = dets.groupby("track_id")
     info = pd.DataFrame({
@@ -176,6 +179,20 @@ def assign_roles_and_teams(dets: pd.DataFrame, half_x: float = 52.5, length: flo
         med_out = out.groupby(dets["track_id"]).median().reindex(info.index)
         outside = (med_out > OUTSIDE_M) & info["role_cls"].isin([PLAYER, GOALKEEPER])
         info = info[~outside.fillna(False)]
+    if colors:                                           # árbitros falsos: color de camiseta (analytics/arbitros.py)
+        from .arbitros import check_referees
+        cls = dets.groupby("track_id")["cls"]
+        new, rep = check_referees(info["role_cls"].to_dict(), {int(k): v for k, v in colors.items()},
+                                  cls.apply(lambda c: (c == REFEREE).mean()).to_dict(),
+                                  cls.apply(lambda c: (c == GOALKEEPER).mean()).to_dict(),
+                                  info["frames"].to_dict(), info["team"].to_dict(), REFEREE, PLAYER, GOALKEEPER)
+        drop = [t for t, r in new.items() if r is None]
+        for t, r in new.items():
+            if r is not None:
+                info.loc[t, "role_cls"] = r
+        info = info.drop(index=drop)
+        if report is not None:
+            report.update(rep)
     info.loc[info["role_cls"] == REFEREE, "team"] = np.nan
 
     # Porteros: su camiseta no se parece a la de su equipo, así que el equipo se decide por posición: es del equipo que
@@ -214,12 +231,26 @@ def assign_roles_and_teams(dets: pd.DataFrame, half_x: float = 52.5, length: flo
     return info
 
 
+def _fill_pairs(coords: pd.DataFrame, limit: int) -> pd.DataFrame:
+    """Interpola pares completos solo si todo el hueco cabe entre dos observaciones."""
+    values = coords.to_numpy(dtype=float, copy=True)
+    observed = np.isfinite(values).all(axis=1)
+    values[~observed] = np.nan
+    anchors = np.flatnonzero(observed)
+    lengths = np.diff(anchors) - 1
+    for i in np.flatnonzero((lengths > 0) & (lengths <= limit)):
+        start, end = anchors[i:i+2]
+        values[start+1:end] = np.linspace(values[start], values[end], end - start + 1)[1:-1]
+    return pd.DataFrame(values, index=coords.index, columns=coords.columns)
+
+
 def smooth_track(df: pd.DataFrame, fps: float) -> pd.DataFrame:
     """Rellena huecos cortos, suaviza x/y y calcula velocidad (km/h)."""
     df = df.sort_values("frame")
     full = pd.DataFrame({"frame": np.arange(df["frame"].min(), df["frame"].max() + 1)})
     df = full.merge(df[["frame", "x", "y"]], on="frame", how="left")
-    df[["x", "y"]] = df[["x", "y"]].interpolate(limit=MAX_GAP_FRAMES, limit_area="inside")
+    df["estimated"] = ~np.isfinite(df[["x", "y"]]).all(axis=1)
+    df[["x", "y"]] = _fill_pairs(df[["x", "y"]], MAX_GAP_FRAMES)
     df = df.dropna(subset=["x", "y"])
     if df.empty:
         return df.assign(speed_kmh=[])
@@ -249,7 +280,8 @@ def smooth_track(df: pd.DataFrame, fps: float) -> pd.DataFrame:
         out.append(s)
     df = pd.concat(out)
     df.loc[df["speed_kmh"] > MAX_KMH, "speed_kmh"] = np.nan
-    df["estimated"] = False
+    # El paso hasta la primera observación tras el hueco también parte de una estimación.
+    df.loc[df["estimated"] | df["estimated"].shift(fill_value=False), "speed_kmh"] = np.nan
     # Huecos de hasta EST_GAP_S dentro del mismo jugador (tapado o fuera de plano): posición estimada
     # por interpolación entre la última y la siguiente vez que se le vio. Se marca como estimada y no
     # cuenta para velocidad, distancia, posesión ni forma del equipo.
@@ -257,7 +289,7 @@ def smooth_track(df: pd.DataFrame, fps: float) -> pd.DataFrame:
     f2 = full.merge(df, on="frame", how="left")
     gap = f2["x"].isna()
     if gap.any():
-        f2[["x", "y"]] = f2[["x", "y"]].interpolate(limit=int(EST_GAP_S * fps), limit_area="inside")
+        f2[["x", "y"]] = _fill_pairs(f2[["x", "y"]], int(EST_GAP_S * fps))
         filled = gap & f2["x"].notna()
         f2.loc[filled, "estimated"] = True
         f2.loc[filled, "speed_kmh"] = np.nan
@@ -311,7 +343,23 @@ BALL_MAX_MS = 35.0        # m/s: un disparo muy fuerte; por encima, la detecció
 BALL_CONFIRM = 3          # detecciones seguidas y coherentes en otro sitio = el balón está de verdad allí
 
 
-def clean_ball(ball: pd.DataFrame, fps: float, pitch=None) -> pd.DataFrame:
+def _px_speed_filter(b: pd.DataFrame, fps: float, width: float) -> np.ndarray:
+    """Como clean_ball pero en píxeles (sin calibración): ~35 m/s con ~60 m de campo a lo ancho ≈ 0,6 anchos/s."""
+    orig = b.index; b = b.sort_values("frame"); fr, xs, ys = (b[c].to_numpy(float) for c in ("frame", "x_px", "y_px"))
+    lim = lambda i, j: np.hypot(xs[i] - xs[j], ys[i] - ys[j]) <= 0.02 * width + 0.6 * width * abs(fr[i] - fr[j]) / fps  # noqa: E731
+    keep = np.zeros(len(b), bool); anchor, cand = None, []
+    for i in range(len(b)):
+        if anchor is None or fr[i] - fr[anchor] > fps or lim(i, anchor):
+            keep[i] = True; anchor = i; cand = []
+            continue
+        cand = [c for c in cand if lim(i, c)] + [i]
+        if len(cand) >= BALL_CONFIRM:
+            keep[cand] = True; anchor = i; cand = []
+    v = b[["x_px", "y_px"]].to_numpy(float, copy=True); v[~keep] = np.nan
+    return pd.DataFrame(v, index=b.index).loc[orig].to_numpy()
+
+
+def clean_ball(ball: pd.DataFrame, fps: float, pitch=None, width: float = 1920.0) -> pd.DataFrame:
     """Quita detecciones de balón físicamente imposibles (cabezas, botas, líneas...). Medido en un partido completo:
     el 23 % de los pasos entre detecciones implicaba más de 40 m/s. Se acepta una detección si es compatible con la
     última buena (≤ BALL_MAX_MS, con 2 m de margen); si no, se guarda como candidata y, si BALL_CONFIRM candidatas
@@ -336,9 +384,14 @@ def clean_ball(ball: pd.DataFrame, fps: float, pitch=None) -> pd.DataFrame:
     out.loc[bad, ["x", "y"]] = np.nan
     if "x_px" in out:
         out.loc[bad, ["x_px", "y_px"]] = np.nan
-    out.loc[out.index.difference(b.index).intersection(ball.dropna(subset=["x", "y"]).index), ["x", "y"]] = np.nan
+    static = out.index.difference(b.index).intersection(ball.dropna(subset=["x", "y"]).index)
+    out.loc[static, ["x", "y"]] = np.nan
     if "x_px" in out:
-        out.loc[out["x"].isna(), ["x_px", "y_px"]] = np.nan
+        out.loc[static, ["x_px", "y_px"]] = np.nan
+        # fotogramas sin calibración: antes se perdía también la posición en la imagen (≈40 % de las detecciones
+        # buenas en partidos amateur). Se conserva con el mismo filtro de velocidad, en píxeles.
+        nocal = out.index[out["x"].isna() & out["x_px"].notna()].difference(bad).difference(static)
+        out.loc[nocal, ["x_px", "y_px"]] = _px_speed_filter(out.loc[nocal, ["frame", "x_px", "y_px"]], fps, width)
     out.attrs["ball_rejected"] = float((~keep).mean())
     out.attrs["ball_static_objects"] = hot
     return out
@@ -384,40 +437,62 @@ def _protected(x, y, pitch=None):
 def ball_track(ball: pd.DataFrame, n_frames: int, valid_frames: set[int] | None = None) -> pd.DataFrame:
     full = pd.DataFrame({"frame": np.arange(n_frames)})
     b = full.merge(ball[["frame", "x", "y", "x_px", "y_px"]], on="frame", how="left")
-    b["detected"] = b["x_px"].notna()
-    b[["x_px", "y_px"]] = b[["x_px", "y_px"]].interpolate(limit=BALL_GAP_FRAMES, limit_area="inside")
+    b["detected"] = np.isfinite(b[["x_px", "y_px"]]).all(axis=1)
+    b[["x_px", "y_px"]] = _fill_pairs(b[["x_px", "y_px"]], BALL_GAP_FRAMES)
     if valid_frames is None:
-        b[["x", "y"]] = b[["x", "y"]].interpolate(limit=BALL_GAP_FRAMES, limit_area="inside")
+        b[["x", "y"]] = _fill_pairs(b[["x", "y"]], BALL_GAP_FRAMES)
     else:
         valid = b["frame"].isin(valid_frames)
         b.loc[~valid, ["x", "y"]] = np.nan
         runs = (~valid).cumsum()
         for _, indices in b[valid].groupby(runs[valid]).groups.items():
-            b.loc[indices, ["x", "y"]] = b.loc[indices, ["x", "y"]].interpolate(
-                limit=BALL_GAP_FRAMES, limit_area="inside")
+            b.loc[indices, ["x", "y"]] = _fill_pairs(b.loc[indices, ["x", "y"]], BALL_GAP_FRAMES)
     return b
 
 
-def possession(tracks: pd.DataFrame, ball: pd.DataFrame, fps: float, valid_frames: set[int] | None = None):
+def possession(tracks: pd.DataFrame, ball: pd.DataFrame, fps: float, valid_frames: set[int] | None = None, *, review=None):
     """Devuelve (poseedor por frame, eventos)."""
+    if valid_frames is not None and len(valid_frames):
+        # huecos cortos sin calibración (un fotograma que el filtro rechaza) no cortan la posesión: si no, un solo
+        # fotograma suelto entre el que pasa y el que recibe borraba el pase (gemelo con calibración exacta: 3 eventos)
+        vf = np.array(sorted(valid_frames)); gaps = np.diff(vf)
+        fill = [range(x + 1, x + g) for x, g in zip(vf[:-1], gaps) if 1 < g <= SHORT_INVALID_S * fps + 1]
+        valid_frames = set(valid_frames).union(*map(set, fill)) if fill else valid_frames
     cand = tracks[tracks["role"].isin(["player", "goalkeeper"]) & tracks["team_label"].notna() & ~tracks.get("estimated", False)]
     merged = cand.merge(ball[["frame", "x", "y"]].rename(columns={"x": "bx", "y": "by"}), on="frame")
     merged["dist"] = np.hypot(merged["x"] - merged["bx"], merged["y"] - merged["by"])
     merged = merged.dropna(subset=["dist"])
     nearest = merged.loc[merged.groupby("frame")["dist"].idxmin()]
     nearest = nearest[nearest["dist"] < POSSESSION_M].set_index("frame")
+    if BALL_CONTROL_MS:
+        # el balón que pasa rápido junto a un jugador (pase largo, balón por el aire) no es suyo: para tenerlo, el
+        # balón tiene que ir a velocidad de control (gemelo: un balón largo de 4 s daba 2 pases falsos)
+        bs = ball.set_index("frame")[["x", "y"]].astype(float)
+        sp = np.hypot(bs["x"].diff(), bs["y"].diff()) * fps / bs.index.to_series().diff().clip(lower=1)
+        sp = sp.rolling(5, center=True, min_periods=2).median()
+        fast = set(sp.index[sp > BALL_CONTROL_MS].tolist())
+        nearest = nearest[~nearest.index.isin(fast)]
 
     frames = ball["frame"].to_numpy()
     raw = pd.Series(index=frames, dtype=object)
     raw.loc[nearest.index] = nearest["label"]
 
-    # Confirmar poseedor tras N frames seguidos
+    # Cuando hay procedencia, la interpolación solo puede sostener una hipótesis breve.
+    # Los datos antiguos sin columna detected conservan la política histórica.
+    strict = "detected" in ball
+    support = set()
+    if strict:
+        measured = set(ball.loc[ball.detected.eq(True), "frame"])
+        # Una disputa entre dos jugadores casi equidistantes no confirma un nuevo dueño.
+        ordered = merged.sort_values("dist").drop_duplicates(["frame","label"])
+        second = ordered[ordered.groupby("frame").cumcount().eq(1)].set_index("frame")["dist"]
+        margin = second.reindex(nearest.index) - nearest["dist"]
+        ambiguous = margin.index[margin < POSSESSION_MARGIN_M]
+        raw.loc[ambiguous] = None
+        support = measured.intersection(nearest.index).difference(ambiguous)
+    last_support = streak_support = None
     confirmed = pd.Series(index=frames, dtype=object)
-    # El poseedor se mantiene mientras el balón viaja o no se ve (pase, conducción, balón tapado). Caduca si:
-    #  - el balón SE VE lejos de todos (nadie a menos de POSSESSION_M) durante POSSESSION_HOLD_S, o
-    #  - no se ve el balón durante POSSESSION_BLIND_S.
-    # No ver el balón no es lo mismo que nadie lo tenga: con el balón medido en ~1 de cada 4 fotogramas, cortar a
-    # los 3 s sin pruebas troceaba las posesiones (y el ataque estático) de forma absurda.
+    # Caducidad adicional para fuentes antiguas y balones sueltos.
     hold, blind = int(POSSESSION_HOLD_S * fps), int(POSSESSION_BLIND_S * fps)
     ball_seen = set(ball.loc[ball["x"].notna(), "frame"].to_numpy().tolist())
     # "balón suelto" = se ve y NADIE está a menos de POSSESSION_FREE_M (con 1,5 m, el error de calibración y la
@@ -428,14 +503,22 @@ def possession(tracks: pd.DataFrame, ball: pd.DataFrame, fps: float, valid_frame
     for f in frames:
         if valid_frames is not None and f not in valid_frames:
             current, streak_label, streak, free_run, blind_run = None, None, 0, 0, 0
+            last_support = streak_support = None
             confirmed.loc[f] = None
             continue
         lab = raw.loc[f]
         if isinstance(lab, str):
+            if lab != streak_label:
+                streak_support = None
+            if f in support:
+                streak_support = f
+                if current == lab:
+                    last_support = f
             streak = streak + 1 if lab == streak_label else 1
             streak_label = lab
-            if streak >= POSSESSION_MIN_FRAMES:
-                current = lab
+            if streak >= POSSESSION_MIN_FRAMES and (not strict or
+                    (streak_support is not None and f-streak_support < POSSESSION_MIN_FRAMES)):
+                current, last_support = lab, streak_support
             free_run = blind_run = 0
         else:
             streak_label, streak = None, 0
@@ -447,17 +530,20 @@ def possession(tracks: pd.DataFrame, ball: pd.DataFrame, fps: float, valid_frame
                 blind_run += 1
         if current is not None and (free_run > hold or blind_run > blind):
             current = None
+        if strict and (last_support is None or f-last_support > fps*POSSESSION_EVIDENCE_S):
+            current = None
         confirmed.loc[f] = current
 
     label_team = cand.drop_duplicates("label").set_index("label")["team_label"].to_dict()
     # Un cambio de poseedor confirmado = pase (mismo equipo) o pérdida (otro equipo),
     # siempre que entre el último toque del anterior y la recepción no pasen > MAX_PASS_GAP_S.
     events, last_label, last_touch = [], None, {}
+    receptions = {}
     for f in frames:
         if valid_frames is not None and f not in valid_frames:
             last_label, last_touch = None, {}
             continue
-        if isinstance(raw.loc[f], str):
+        if isinstance(raw.loc[f], str) and (not strict or f in support):
             last_touch[raw.loc[f]] = f
         lab = confirmed.loc[f]
         if lab is None:
@@ -466,48 +552,57 @@ def possession(tracks: pd.DataFrame, ball: pd.DataFrame, fps: float, valid_frame
             gap = (f - last_touch.get(last_label, f)) / fps
             if gap <= MAX_PASS_GAP_S:
                 kind = "pass" if label_team[lab] == label_team[last_label] else "turnover"
+                receptions[f] = last_touch[lab]
                 events.append(dict(frame=int(f), time_s=round(f / fps, 2), type=kind,
                                    from_label=last_label, to_label=lab,
-                                   team=label_team[last_label]))
+                                   team=label_team[last_label], release_s=last_touch[last_label] / fps if last_label in last_touch else None))
         last_label = lab
-    events = _merge_contested(events, label_team, fps)
+    events = _merge_contested(events, label_team, fps, valid_frames)
     # "pase" en el que el balón casi no se mueve: dos compañeros pegados al balón y el más cercano cambia; no es un pase
     bxy = ball.set_index("frame")[["x", "y"]]
-    seen_f = np.sort(ball.loc[ball["detected"].astype(bool), "frame"].to_numpy()) if "detected" in ball else np.array([])
-    def measured_near(f):                                 # balón detectado de verdad (no interpolado) a ±2 fotogramas
-        if not len(seen_f):
-            return True
-        i = np.searchsorted(seen_f, f)
-        return any(0 <= j < len(seen_f) and abs(seen_f[j] - f) <= 2 for j in (i - 1, i))
-    raw_f, raw_v = raw.index.to_numpy(), raw.to_numpy()
+    # No basta con que los extremos sean plausibles. Comprobar el trayecto medido.
+    if strict:
+        obs = ball.loc[ball.detected.eq(True), ["frame","x","y"]].dropna()
+        observed = obs.frame.to_numpy()
+        delta = np.diff(observed)/fps
+        distance = np.linalg.norm(np.diff(obs[["x","y"]].to_numpy(), axis=0), axis=1)
+        # Tolerancia espacial para errores de proyección y balón elevado.
+        jumps = distance > 5. + MAX_PASS_MS*delta
     kept = []
     for e in events:
-        if e["type"] == "pass":
-            i = np.searchsorted(raw_f, e["frame"]) - 1
-            f0 = None
-            while i >= 0 and e["frame"] - raw_f[i] <= MAX_PASS_GAP_S * fps:
-                if raw_v[i] == e["from_label"]:
-                    f0 = int(raw_f[i]); break
-                i -= 1
-            if f0 is not None and f0 in bxy.index and e["frame"] in bxy.index and measured_near(f0) \
-                    and measured_near(e["frame"]):
-                d = float(np.hypot(*(bxy.loc[e["frame"]].to_numpy(float) - bxy.loc[f0].to_numpy(float))))
-                v = d / max((e["frame"] - f0) / fps, 1 / fps)
-                # balón casi quieto (dos compañeros pegados) o "vuelo" imposible (el balón detectado saltó de sitio)
-                if np.isfinite(d) and (d < MIN_PASS_M or v > MAX_PASS_MS):
-                    continue
+        # Velocidad entre los dos contactos, sin sumar la espera de confirmación.
+        f0 = round(e["release_s"] * fps)
+        f1 = receptions[e["frame"]] if strict else e["frame"]
+        if f1 <= f0:
+            continue
+        d = float(np.linalg.norm(bxy.loc[f1].to_numpy(float)-bxy.loc[f0].to_numpy(float)))
+        if not np.isfinite(d) or (e["type"] == "pass" and d < MIN_PASS_M):
+            continue
+        if (strict or e["type"] == "pass") and d*fps > MAX_PASS_MS*(f1-f0):
+            continue
+        if strict:
+            left, right = np.searchsorted(observed, [f0,f1])
+            reason = ("salto" if jumps[left:right].any() else
+                      "sin_balon" if (delta[left:right] > POSSESSION_EVIDENCE_S).any() else
+                      "disputa" if e.get("contested") else None)
+            if reason:
+                if review is not None:
+                    review.append(dict(e, reason=reason))
+                continue
         kept.append(e)
     events = kept
     pos = pd.DataFrame({"frame": frames, "possessor": confirmed.values})
     pos["team"] = pos["possessor"].map(label_team)
     return pos, pd.DataFrame(events, columns=["frame", "time_s", "type", "from_label",
-                                              "to_label", "team"])
+                                              "to_label", "team", "release_s"])
 
 
 CONTESTED_S = 2.0          # el rival "la tiene" menos que esto y la recupera el mismo equipo = balón disputado
 
+BALL_CONTROL_MS = 0.0      # por encima, el balón va de paso: nadie lo controla (0 = sin filtro)
+SHORT_INVALID_S = 0.5      # huecos de calibración más cortos que esto no cortan la posesión
 
-def _merge_contested(events: list[dict], label_team: dict, fps: float) -> list[dict]:
+def _merge_contested(events: list[dict], label_team: dict, fps: float, valid_frames=None) -> list[dict]:
     """Un rival que se acerca al balón no lo controla: en un duelo o un rebote, el jugador más cercano cambia de
     equipo un instante y vuelve. Eso no son dos pérdidas. Pérdida A→B seguida de B→A en menos de CONTESTED_S (sin
     nada entre medias) = balón disputado: se quitan las dos y, si el balón pasó de un jugador de A a otro, queda
@@ -518,11 +613,13 @@ def _merge_contested(events: list[dict], label_team: dict, fps: float) -> list[d
         if (e["type"] == "turnover" and i + 1 < len(events) and events[i + 1]["type"] == "turnover"
                 and events[i + 1]["from_label"] == e["to_label"]
                 and label_team.get(events[i + 1]["to_label"]) == label_team.get(e["from_label"])
-                and events[i + 1]["frame"] - e["frame"] < CONTESTED_S * fps):
+                and events[i + 1]["frame"] - e["frame"] < CONTESTED_S * fps
+                and (valid_frames is None or all(f in valid_frames for f in
+                     range(e["frame"], events[i + 1]["frame"]+1)))):
             nxt = events[i + 1]
             if nxt["to_label"] != e["from_label"]:
                 out.append(dict(frame=nxt["frame"], time_s=nxt["time_s"], type="pass", from_label=e["from_label"],
-                                to_label=nxt["to_label"], team=e["team"], contested=True))
+                                to_label=nxt["to_label"], team=e["team"], release_s=e.get("release_s"), contested=True))
             i += 2
             continue
         out.append(e)
@@ -548,8 +645,10 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     fps = meta["fps"]
     if dets.empty:
         raise CalibrationNeeded("No se han detectado jugadores suficientes para analizar el partido.")
+    from . import partes
     from .profile import from_meta
     pitch = from_meta(meta)                              # medidas, formato y categoría del partido
+    partes.poner(meta)
     Hs: dict[int, np.ndarray] = {}
     flow = None
     if meta.get("fixed_camera"):
@@ -669,7 +768,9 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
         # Fuera del campo con la calibración definitiva (público, banquillo) -> fuera
         off = (dets["x"] < -4) | (dets["x"] > pitch.length + 4) | (dets["y"] < -4) | (dets["y"] > pitch.width + 4)
         dets = dets[~off]
-    info = assign_roles_and_teams(dets, half_x=pitch.half, length=pitch.length, width=pitch.width)
+    meta["referee_check"] = {}
+    info = assign_roles_and_teams(dets, half_x=pitch.half, length=pitch.length, width=pitch.width,
+                                  colors=meta.get("track_lab"), report=meta["referee_check"])
 
     # Los suavizados e interpolaciones no pueden atravesar intervalos sin calibración.
     valid_frames = set(Hs)
@@ -729,16 +830,24 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     players = pd.DataFrame(rows).sort_values(["team", "label"], na_position="last")
 
     shape = team_shape(tracks)
-    ball_raw = clean_ball(ball_raw, fps, pitch)
+    ball_raw = clean_ball(ball_raw, fps, pitch, float(meta.get("width") or 1920))
     meta["ball_rejected_pct"] = round(100 * ball_raw.attrs.get("ball_rejected", 0.0), 1)
     ball = ball_track(ball_raw, meta["frames"], valid_frames=valid_frames)
+    from .ball_jumps import mask_jumps
+    jumps = mask_jumps(ball, fps, valid_frames)
+    meta["ball_jump_frames"] = sorted(jumps)
     # cobertura real del balón (sobre TODOS los fotogramas): medido vs. situado (medido + interpolado corto)
     meta["ball_measured_pct"] = round(100 * float(ball["detected"].mean()), 1)
     meta["ball_located_pct"] = round(100 * float(ball["x"].notna().mean()), 1)
     meta["ball_static_objects"] = ball_raw.attrs.get("ball_static_objects", [])
     meta["possession_hold_s"] = POSSESSION_HOLD_S
-    pos, events = possession(tracks, ball, fps, valid_frames=valid_frames)
+    pending = []
+    pos, events = possession(tracks, ball, fps, valid_frames=valid_frames - jumps, review=pending)
+    meta["pending_events"] = pending
 
+    meta["possession_evidence_s"] = POSSESSION_EVIDENCE_S
+    meta["possession_margin_m"] = POSSESSION_MARGIN_M
+    meta["possession_assigned_pct"] = round(100 * float(pos.team.notna().mean()), 1)
     # Toques y pases por jugador
     spells = pos.dropna(subset=["possessor"])
     touches = (spells["possessor"] != spells["possessor"].shift()).groupby(spells["possessor"]).sum()
@@ -757,6 +866,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
         team_summary[t] = dict(
             possession_pct=round(100 * controlled.get(t, 0) / tot, 1) if tot else None,
             distance_km=round(p["distance_m"].sum() / 1000, 2),
+            speed_min=round(float(p["seconds_speed"].sum()) / 60, 1),      # minutos-jugador con velocidad fiable
             high_intensity_m=round(p["high_intensity_m"].sum(), 1),
             sprints=int(p["sprints"].sum()),
             passes=int((events["type"].eq("pass") & events["team"].eq(t)).sum()),

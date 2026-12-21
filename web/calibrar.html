@@ -7,6 +7,7 @@
   <link rel="icon" href="assets/logo.svg">
   <link rel="stylesheet" href="assets/brand.css">
   <link rel="stylesheet" href="assets/calibrar.css">
+  <link rel="stylesheet" href="assets/v2.css">
   <script src="assets/edition.js"></script>
   <script src="assets/i18n-en.js"></script>
   <script src="assets/i18n-en-extra.js"></script>
@@ -16,17 +17,20 @@
   <header class="topbar"></header>
 
   <main class="cal">
+    <h1 class="solo-lector">Calibrar campo</h1>
     <section class="steps">
-      <div><b>1</b>Busca un fotograma donde se vean líneas del campo.</div>
-      <div><b>2</b>Elige en el plano un punto (esquina, corte…) o una línea (banda, línea central…) y haz clic donde está en la imagen. En una línea vale cualquier sitio de su recorrido.</div>
-      <div><b>3</b>Comprueba que las líneas verdes encajan. Repite en 2–3 fotogramas (sobre todo tras giros grandes) y pulsa <i>Aplicar</i>.</div>
+      <div><b>1</b><span>Busca un fotograma donde se vean líneas del campo.</span></div>
+      <div><b>2</b><span>Elige en el plano un punto (esquina, corte…) o una línea (banda, línea central…) y haz clic donde está en la imagen. En una línea vale cualquier sitio de su recorrido.</span></div>
+      <div><b>3</b><span>Comprueba que las líneas verdes encajan. Repite en 2–3 fotogramas (sobre todo tras giros grandes) y pulsa <i>Aplicar</i>.</span></div>
     </section>
 
     <div class="cal-grid">
       <section class="card stage">
         <div class="frame-wrap" id="frameWrap">
           <video id="video" playsinline preload="auto" muted></video>
-          <canvas id="overlay"></canvas>
+          <img id="bgLayer" class="layer" alt="" hidden>
+          <img id="lineLayer" class="layer lines" alt="" hidden>
+          <canvas id="overlay" role="img" tabindex="0" aria-label="Fotograma del vídeo. Con un punto elegido, las flechas mueven la mira, Mayúsculas la mueve más deprisa e Intro lo marca."></canvas>
           <div class="hint-pill" id="hintPill">Elige un punto en el plano →</div>
         </div>
         <div class="scrub">
@@ -38,33 +42,41 @@
           <button class="btn sm" data-step="30">+1 s</button>
           <button class="btn sm" data-step="300">+10 s</button>
           <div class="spacer"></div>
+          <label class="check" title="Líneas blancas que Pizarra ha encontrado en este fotograma. Los clics cerca de una se pegan a ella (mantén Alt para no pegarlos)."><input type="checkbox" id="showLines" checked> Líneas detectadas</label>
+          <label class="check" id="bgWrap" hidden title="Cámara fija: mediana de muchos fotogramas, sin jugadores tapando las líneas"><input type="checkbox" id="showBg"> Sin jugadores</label>
           <label class="check"><input type="checkbox" id="showCurrent" checked> Calibración actual</label>
         </div>
-        <input type="range" id="slider" min="0" value="0" class="slider">
+        <input type="range" id="slider" min="0" value="0" class="slider" aria-label="Momento del vídeo">
         <div class="anchor-strip" id="anchorStrip"></div>
       </section>
 
       <aside class="card side">
-        <h3>Plano del campo</h3>
-        <canvas id="plan"></canvas>
+        <h3 aria-level="2">Plano del campo</h3>
+        <canvas id="plan" role="listbox" tabindex="0" aria-label="Plano del campo. Las flechas pasan de un punto a otro."></canvas>
         <div class="sel-name" id="selName">Haz clic en un punto del plano</div>
         <div class="legend-dots small"><span><i style="background:#9fe870"></i>en este fotograma</span><span><i style="background:#60a5fa"></i>en otros fotogramas</span><span><i style="background:#fff"></i>sin marcar</span></div>
         <div class="coverage small" id="coverage"></div>
 
-        <h3>Puntos en este fotograma <span class="muted small" id="frameInfo"></span></h3>
+        <h3 aria-level="2">Puntos en este fotograma <span class="muted small" id="frameInfo"></span></h3>
         <div class="pts" id="pts"></div>
         <div class="quality" id="quality"></div>
 
+        <div class="todo-frames" id="bestFrames" hidden>
+          <h3 aria-level="2">Empieza por estos fotogramas</h3>
+          <p class="muted small">Son los que tienen más líneas a la vista (en amarillo). Marca 4 o más puntos o líneas en cada uno.</p>
+          <div class="anchors" id="bestList"></div>
+        </div>
+
         <div class="todo-frames" id="todoFrames" hidden>
-          <h3>Revisa primero estos fotogramas</h3>
-          <p class="muted small">El control automático ha visto que aquí las líneas no coinciden. Marca 4 o más puntos en cada uno.</p>
+          <h3 aria-level="2">Revisa primero estos fotogramas</h3>
+          <p class="muted small">Comprueba las líneas del campo en estos fotogramas. Marca al menos cuatro referencias bien repartidas y añade otras para comprobar el ajuste.</p>
           <div class="anchors" id="todoList"></div>
         </div>
 
-        <h3>Fotogramas calibrados</h3>
+        <h3 aria-level="2">Fotogramas calibrados</h3>
         <div class="anchors" id="anchors"></div>
 
-        <h3>Cámara</h3>
+        <h3 aria-level="2">Cámara</h3>
         <label class="camopt"><input type="radio" name="camMode" value="fixed"> <span><b>Fija (trípode)</b><br><span class="muted small">Una sola calibración para todo el partido. Se afina sola con las líneas blancas. Marca 6 o más puntos repartidos en un fotograma y, si puedes, clics sueltos sobre las bandas.</span></span></label>
         <label class="camopt"><input type="radio" name="camMode" value="moving"> <span><b>Se mueve (operador o cámara automática)</b><br><span class="muted small">Sigue el movimiento de la imagen. Marca puntos en varios fotogramas a lo largo del vídeo.</span></span></label>
 
@@ -73,6 +85,11 @@
           <button class="btn primary" id="applyBtn">Aplicar calibración</button>
         </div>
         <div class="status small" id="status"></div>
+        <div id="preview" hidden>
+          <h3 aria-level="2">Vista previa</h3>
+          <p class="muted small">La calibración actual sobre tres momentos del vídeo donde no marcaste puntos. Si las líneas verdes no caen sobre las blancas, marca puntos cerca de ese momento (clic en la imagen para ir).</p>
+          <div id="previewList" style="display:grid;gap:6px"></div>
+        </div>
       </aside>
     </div>
   </main>

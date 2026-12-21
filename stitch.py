@@ -105,7 +105,10 @@ if __name__ == "__main__":
 
     print("Muestreando colores…", flush=True)
     colors = sample_colors(a.video, dets)
+    first_new = int(dets["track_id"].max()) + 1
     dets = split_switches(dets, colors)
+    from analytics.stitch import revote_split_teams
+    dets.attrs["team_revotes"] = revote_split_teams(dets, colors, first_new)
     print(f"Cortes por cambio de jugador dentro de un tramo: {dets.attrs['cuts']}")
     kit = kit_groups(colors)
     app = appearance(colors)
@@ -113,6 +116,7 @@ if __name__ == "__main__":
     sig = signature_fn(a.video, dets) if a.signature else None
     mapping, diag = stitch(dets, M, ok, meta["fps"], app, kit, sig_fn=sig)
     diag["switch_cuts"] = int(dets.attrs.get("cuts", 0))
+    diag["team_revotes"] = int(dets.attrs.get("team_revotes", 0))
     print("Unión:", diag)
 
     # Cada cadena recibe un id nuevo; los tramos ignorados (muy cortos) conservan el suyo desplazado
@@ -123,6 +127,17 @@ if __name__ == "__main__":
     # el equipo de la cadena por mayoría de sus votos
     votes = dets.dropna(subset=["team_vote"]).groupby("track_id")["team_vote"].agg(lambda v: v.mode().iloc[0])
     dets["team_vote"] = dets["track_id"].map(votes)
+    # color de camiseta por track (comprobación de árbitros): media de sus tramos, pesada por detecciones
+    lab = meta.get("track_lab") or {}
+    if lab:
+        new_lab = {}
+        for tid, g in dets.groupby("track_id"):
+            n = g["track_id_raw"].value_counts()
+            v = [(np.asarray(lab[str(int(r))], float), c) for r, c in n.items() if str(int(r)) in lab]
+            if v:
+                new_lab[str(int(tid))] = [round(float(x), 2) for x in np.average([a for a, _ in v], axis=0,
+                                                                               weights=[c for _, c in v])]
+        meta["track_lab"] = new_lab
     dets.to_csv(out / "detections.csv", index=False)
     meta["stitching"] = diag
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))

@@ -89,6 +89,31 @@ def split_switches(dets: pd.DataFrame, colors: pd.DataFrame, win: int = 5, thr: 
     return dets
 
 
+def revote_split_teams(dets: pd.DataFrame, colors: pd.DataFrame, first_new: int, margin: float = 0.03) -> int:
+    """Los trozos que salen de split_switches heredan el voto de equipo del tramo original, que se votó con los
+    primeros recortes (el jugador de ANTES del cambio). Se les vuelve a dar equipo por el color de la camiseta: el
+    del centro de color de cada equipo (tramos sin cortar) más parecido. Gemelo, 60 s: el 0-6 salía del rival porque
+    heredó el voto del jugador con el que ByteTrack lo cambió, y un pase contaba como pérdida."""
+    top = colors.assign(h=colors["hist"].map(lambda h: h[:len(h) // 2]))
+    mean = top.groupby("track_id")["h"].apply(lambda v: np.mean(np.stack(v.to_numpy()), axis=0))
+    team = dets.dropna(subset=["team_vote"]).groupby("track_id")["team_vote"].agg(lambda v: v.mode().iloc[0])
+    old = [t for t in team.index if t < first_new and t in mean.index]
+    cent = {}
+    for k in (0, 1):
+        m = [mean[t] for t in old if team[t] == k]
+        if len(m) >= 2:
+            cent[k] = np.mean(np.stack(m), axis=0)
+    if len(cent) < 2:
+        return 0
+    changed = 0
+    for t in [t for t in mean.index if t >= first_new and t in team.index]:
+        s0, s1 = _sim(mean[t], cent[0]), _sim(mean[t], cent[1])
+        new = 0 if s0 > s1 + margin else 1 if s1 > s0 + margin else team[t]
+        if new != team[t]:
+            dets.loc[dets["track_id"] == t, "team_vote"] = float(new); changed += 1
+    return changed
+
+
 def kit_groups(colors: pd.DataFrame, k: int = 4) -> dict[int, int]:
     """Agrupa los tramos por color de camiseta (dos equipos, árbitro, portero) con KMeans."""
     from sklearn.cluster import KMeans

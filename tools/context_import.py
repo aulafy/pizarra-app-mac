@@ -50,10 +50,8 @@ if __name__ == "__main__":
     ap.add_argument("clip"); ap.add_argument("file")
     ap.add_argument("--team-a"); ap.add_argument("--team-b"); ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    mp = ROOT / "web" / "data" / "matches.json"
-    data = json.loads(mp.read_text())
-    lst = data if isinstance(data, list) else data.get("matches", [])
-    m = next((x for x in lst if x.get("id") == a.clip), None)
+    from analytics import biblioteca
+    m = next((x for x in biblioteca.leer(biblioteca.PARTIDOS) if x.get("id") == a.clip), None)
     if not m:
         sys.exit(f"No existe el partido {a.clip}")
     f = Path(a.file)
@@ -65,6 +63,6 @@ if __name__ == "__main__":
     ctx = normalize(merge(m.get("context") or {}, new))
     print(json.dumps(ctx, indent=1, ensure_ascii=False))
     if not a.dry_run:
-        m["context"] = ctx
-        mp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+        with biblioteca.editar() as ms:                    # con el archivo cerrado a los demás: no pisa lo que guarde la app
+            next(x for x in ms if x.get("id") == a.clip)["context"] = ctx
         print("guardado en la ficha del partido")

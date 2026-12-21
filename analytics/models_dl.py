@@ -8,10 +8,14 @@ La lista de archivos y sumas está en models_manifest.json (junto a este archivo
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import shutil
+import ssl
 import tarfile
 import threading
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -30,20 +34,48 @@ def installed(group: str) -> bool:
     return all((MODELS / item["installs"]).exists() for item in manifest()["groups"][group]["items"])
 
 
+WAITS = (2, 5, 10, 20, 30)      # segundos entre intentos seguidos sin avanzar nada
+
+
+def _cut(e: Exception) -> bool:
+    """¿Es un corte de la conexión, que se arregla reintentando? (no un archivo que falta ni el disco lleno)"""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code in (408, 429) or e.code >= 500
+    return isinstance(e, (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ssl.SSLError))
+
+
 def _download(url: str, dest: Path, sha: str, size: int) -> None:
-    h = hashlib.sha256()
+    """Descarga un archivo; si la conexión se corta, sigue donde se quedó, también después de cerrar la app."""
     tmp = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "Pizarra"})
-    with urllib.request.urlopen(req, timeout=60) as r, tmp.open("wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk); h.update(chunk)
-            JOB["done"] += len(chunk)
-    if h.hexdigest() != sha:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"La descarga de {dest.name} está incompleta o dañada; vuelve a intentarlo")
+    base, fails = JOB["done"], 0
+    while True:
+        have = tmp.stat().st_size if tmp.exists() else 0
+        if have > size:
+            tmp.unlink(); have = 0
+        if have == size:
+            break
+        JOB["done"], start_at = base + have, have
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Pizarra", **({"Range": f"bytes={have}-"} if have else {})})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                if have and r.status != 206:                # el servidor no sabe seguir a medias: desde el principio
+                    have = start_at = 0; JOB["done"] = base
+                with tmp.open("ab" if have else "wb") as f:
+                    while chunk := r.read(1 << 18):
+                        f.write(chunk); have += len(chunk); JOB["done"] = base + have
+            if have < size:
+                raise ConnectionError("timed out")
+        except Exception as e:  # noqa: BLE001
+            if not _cut(e):
+                raise
+            fails = 0 if have > start_at else fails + 1     # mientras avance, no se rinde
+            if fails > len(WAITS):
+                raise
+            time.sleep(WAITS[max(0, fails - 1)])
+    with tmp.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != sha:
+            f.close(); tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"La descarga de {dest.name} está incompleta o dañada; vuelve a intentarlo")
     tmp.replace(dest)
 
 
@@ -117,7 +149,6 @@ def start(group: str, base_url: str | None = None) -> bool:
 
 def friendly_error(e: Exception) -> str:
     """Mensaje para el entrenador, sin jerga: qué pasa y qué hacer."""
-    import urllib.error
     t = str(e)
     if isinstance(e, urllib.error.HTTPError) and e.code in (403, 404):
         return ("Los modelos no están disponibles ahora mismo en la página de descarga. Vuelve a intentarlo más tarde; "

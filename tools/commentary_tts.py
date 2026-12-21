@@ -2,10 +2,10 @@
 partido, sincronizada con el vídeo.
 
 Motores:
-  - breeze (por defecto): Breeze TTS 2, voz de locutor diseñada (assets/voice/commentator_ref.wav). Las frases de
+  - breeze (solo promoción, nunca en el producto): Breeze TTS 2, voz de locutor diseñada (assets/voice/commentator_ref.wav). Las frases de
     calma clonan la voz (rápido, ~0,75× tiempo real); las de interés y euforia se dirigen con una indicación de
     emoción (~0,45×). Licencia de los pesos: solo investigación / uso no comercial.
-  - kokoro: Kokoro-82M, voz británica fija, ~60× tiempo real (apto para directo); la emoción solo cambia la velocidad.
+  - kokoro (por defecto, apto para vender: Apache 2.0): Kokoro-82M, voz británica fija, ~60× tiempo real (apto para directo); la emoción solo cambia la velocidad.
 Si una frase real dura más de lo previsto, la siguiente espera (hasta MAX_SHIFT_S) o se omite: nunca se pisan.
 Salida: web/data/<clip>_commentary_en.m4a y web/data/<clip>_commentary_en.json (frases con inicio y duración real,
 para subtítulos).
@@ -46,7 +46,7 @@ HOMOPHONES = {"one": "won", "center": "centre", "englands": "england", "japans":
 MAX_SHIFT_S = 2.5
 
 p = argparse.ArgumentParser()
-p.add_argument("clip"); p.add_argument("--engine", choices=["breeze", "kokoro"], default="breeze")
+p.add_argument("clip"); p.add_argument("--engine", choices=["breeze", "kokoro"], default="kokoro")
 p.add_argument("--voice", default="bm_george", help="voz de Kokoro")
 p.add_argument("--from", dest="t0", type=float, default=0.0); p.add_argument("--to", dest="t1", type=float, default=None)
 a = p.parse_args()

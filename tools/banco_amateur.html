@@ -1,0 +1,79 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pizarra · Banco amateur</title>
+<style>
+body{background:#101918;color:#f2f6f5;font:16px/1.5 system-ui;margin:3vw auto;width:min(94vw,1250px)}
+h1{letter-spacing:-.04em;margin:0}p,small{color:#b4ccc5}strong{color:#72edbc}
+button,select,a{border:none;border-radius:8px;padding:9px 13px;background:#243c37;color:white;font:inherit;cursor:pointer;text-decoration:none}
+button:disabled{opacity:.4}#save{background:#72edbc;color:#0b211b}
+section{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px;text-align:right;border-bottom:1px solid #33514a;white-space:nowrap}td:first-child,th:first-child{text-align:left}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+canvas{display:block;width:100%;cursor:crosshair}#scene{position:relative}#result{min-height:1.6em}
+</style>
+<strong>PIZARRA / ANÁLISIS LOCAL</strong><h1>Banco de pruebas amateur</h1>
+<p id="summary"></p>
+<section><table><thead><tr><th>Partido</th><th>Grupo</th><th>Balón detectado</th><th>Mayor hueco</th><th>Pases</th><th>Pérdidas</th></tr></thead><tbody></tbody></table></section>
+<p>Resultados históricos automáticos. La cobertura se calcula sobre todos los fotogramas, incluidos los que se saltó el detector. Las variantes comparten vídeo. Los recuentos no miden aciertos.</p>
+<h2>Comparativa de la muestra</h2><p id="coverage"></p><h2>Localiza el balón</h2>
+<p>Haz clic en el centro del balón antes de comparar. Usa «Ausente» solo si estás seguro de que no aparece. Si no lo distingues, marca «Dudoso». Exporta las marcas antes de cerrar.</p>
+<nav><select id="match" aria-label="Partido"></select><button id="prev">Anterior</button><button id="next">Siguiente</button><strong id="counter"></strong></nav>
+<nav><button id="absent">Ausente</button><button id="unknown">Dudoso</button><button id="clear">Deshacer marca</button><button id="reveal">Comparar</button><button id="save">Exportar marcas CSV</button></nav>
+<div id="result"></div><div id="scene"><canvas id="picture"></canvas></div>
+<p>Verde · tu marca. Amarillo · análisis histórico. Azul · CoreML sobre fotograma completo. Rosa · propuesta adicional por continuidad temporal. Solo se muestra una predicción por sistema. Los dos métodos usan contextos distintos.</p>
+<nav><a href="resumen.csv">Resumen CSV</a><a href="muestras.json">Predicciones</a><a href="manifest.json">Versiones y huellas</a></nav>
+<script>
+const [stats, samples] = /*DATA*/;
+const $=id=>document.getElementById(id), games=stats.filter(x=>x.grupo!=="variante");
+$("summary").textContent=games.length+" grabaciones · "+samples.length+" fotogramas de prueba · "+stats.length+" análisis históricos";
+const nHist=samples.filter(s=>s.historico).length, nNew=samples.filter(s=>s.coreml).length;
+const diff=samples.filter(s=>!!s.historico!==!!s.coreml).length;
+$("coverage").textContent="En "+samples.length+" imágenes, el histórico propone balón en "+nHist+" y CoreML en "+nNew+". En "+diff+" solo uno de los dos da una posición. Se necesita revisión para saber cuál acierta.";
+if("rescate" in samples[0]){
+ const extra=samples.filter(s=>!s.historico && s.rescate);
+ $("coverage").textContent+=" Segunda búsqueda experimental: "+extra.length+" propuestas adicionales pendientes de verificar.";
+ const link=document.createElement("a");link.href="rescate.json";link.textContent="Predicciones temporales";document.querySelector("nav:last-of-type").append(link);
+}
+for(const r of stats){
+ const tr=document.querySelector("tbody").insertRow();
+ for(const v of [r.partido,r.grupo,r.balon_detectado_pct+" %",r.mayor_hueco_s+" s",r.pases,r.perdidas])tr.insertCell().textContent=v;
+ if(r.grupo!=="variante")$("match").add(new Option(r.partido,r.id));
+}
+let i=0, shown=false, img, marks=new Map();
+const canvas=$("picture"), ctx=canvas.getContext("2d");
+function ring(pt,color){
+ if(!pt)return;
+ ctx.strokeStyle=color;ctx.lineWidth=4;ctx.beginPath();ctx.arc(...pt,16,0,Math.PI*2);ctx.stroke();
+}
+function draw(){
+ const s=samples[i], m=marks.get(s.id);
+ $("counter").textContent=(i+1)+"/"+samples.length+" · "+s.segundos+" s · "+marks.size+" marcas";
+ $("reveal").disabled=!m;
+ $("result").textContent=(m?.estado||"Sin revisar")+(shown?" · Histórico "+(s.historico?"detectado":"sin detección")+" · CoreML "+(s.coreml?"detectado":"sin detección"):"");
+ if(!img.naturalWidth)return;
+ ctx.drawImage(img,0,0);
+ if(shown){ring(s.historico,"#ffcf30");ring(s.coreml,"#00bfff");if(!s.historico)ring(s.rescate,"#ff489c")}
+ if(m?.estado==="visible")ring([m.x,m.y],"#40ff75");
+}
+function load(n){
+ i=n;shown=false;
+ const s=samples[i];$("match").value=s.partido;
+ $("prev").disabled=!i;$("next").disabled=i===samples.length-1;
+ canvas.width=s.width;canvas.height=s.height;
+ img=new Image();img.onload=draw;img.onerror=()=>{$("result").textContent="Error de lectura"};img.src="frames/"+s.id+".jpg";draw();
+}
+function mark(estado,x="",y=""){marks.set(samples[i].id,{estado,x,y});shown=false;draw()}
+canvas.onclick=e=>{
+ if(!img.naturalWidth)return;
+ const b=canvas.getBoundingClientRect();
+ mark("visible",Math.floor((e.clientX-b.left)*canvas.width/b.width),Math.floor((e.clientY-b.top)*canvas.height/b.height));
+};
+$("match").onchange=e=>load(samples.findIndex(s=>s.partido===e.target.value));
+$("prev").onclick=()=>load(i-1);$("next").onclick=()=>load(i+1);
+$("absent").onclick=()=>mark("ausente");$("unknown").onclick=()=>mark("dudoso");
+$("clear").onclick=()=>{marks.delete(samples[i].id);shown=false;draw()};
+$("reveal").onclick=()=>{shown=!shown;draw()};
+$("save").onclick=()=>{
+ const lines=["id,estado,x,y",...Array.from(marks,([id,m])=>[id,m.estado,m.x,m.y].join(","))];
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([lines.join("\r\n")],{type:"text/csv"}));a.download="marcas-amateur.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+};
+load(0);
+</script></html>

@@ -52,12 +52,14 @@ if __name__ == "__main__":
     p.add_argument("--backend", default="auto", choices=["auto", "coreml", "torch"])
     p.add_argument("--pitch-every", type=int, default=2)
     p.add_argument("--frame-stride", type=int, default=2)
+    p.add_argument("--comprobar-encuadre", action="store_true", help="parar (código 4) si el plano es demasiado cercano")
     p.add_argument("--out-name", help="carpeta de salida (por defecto, el nombre del vídeo)")
     a = p.parse_args()
 
     out = Path("output") / (a.out_name or a.video.stem)
     out.mkdir(parents=True, exist_ok=True)
     # perfil del partido (medidas, formato, categoría) desde su ficha; sin perfil, fútbol 11 de 105 x 68
+    from analytics import partes
     from analytics.profile import from_profile
     try:
         _ms = json.loads(Path("web/data/matches.json").read_text())
@@ -100,9 +102,16 @@ if __name__ == "__main__":
                 shutil.copy(out / "homographies.csv", out / "homographies_prev.csv")
         if not _prev_ok:
             (out / "homographies_prev.csv").unlink(missing_ok=True)
-        dets, ball, homs, meta = extract(a.video, Settings(device=a.device, max_frames=a.max_frames,
-                                                                backend=a.backend, pitch_every=a.pitch_every,
-                                                                frame_stride=a.frame_stride, pitch=pitch))
+        from analytics.encuadre import EncuadreCercano
+        try:
+            dets, ball, homs, meta = extract(a.video, Settings(device=a.device, max_frames=a.max_frames,
+                                                                    comprobar_encuadre=a.comprobar_encuadre,
+                                                                    backend=a.backend, pitch_every=a.pitch_every,
+                                                                    frame_stride=a.frame_stride, pitch=pitch, live=out.name,
+                                                                    cortes=tuple(partes.cortes(_m))))
+        except EncuadreCercano as e:
+            print(f"FRAMING_CLOSE: {e}", flush=True)
+            sys.exit(4)
         dets.to_csv(out / "detections.csv", index=False)
         ball.to_csv(out / "ball_raw.csv", index=False)
         homs.to_csv(out / "homographies.csv", index=False)
@@ -126,6 +135,8 @@ if __name__ == "__main__":
                 ball = pd.read_csv(out / "ball_raw.csv")
         (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))
 
+    if _m.get("parts"):
+        meta["parts"] = _m["parts"]                       # varios vídeos: dónde se unen y dónde empieza la 2.ª parte
     meta["video_path"] = str(a.video)                   # para el filtro de calibración por fotograma
     # movimiento de cámara medido con el fondo: estabiliza la calibración (analytics/stabilize.py). Una vez por vídeo.
     flow_path = out / "camera_flow.npz"
@@ -238,6 +249,8 @@ if __name__ == "__main__":
                 meta["calibration_kept_previous"] = dict(previous=_cp.get("score"), new=_now)
         except CalibrationNeeded:
             pass
+    from analytics.encuadre import encuadre
+    meta["encuadre"] = encuadre(dets, meta["height"])
     # equipos desequilibrados (p. ej. el clasificador mezcló una equipación con el público): reclasificar por color
     tA = res["tracks"]; tA = tA[tA["role"] == "player"]["team_label"]
     shareA = float((tA == "A").mean()) if len(tA) else 0.5

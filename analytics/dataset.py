@@ -117,6 +117,20 @@ def add_clip(clip: str, video: str, frames: list[int], homs_final: Path | None) 
     return len(new_items)
 
 
+def remove_clip(clip: str) -> int:
+    """Quita las muestras y los fotogramas de un partido borrado."""
+    if not LABELS.exists():
+        return 0
+    with _lock:
+        items = load()
+        fuera = [it for it in items if it.get("clip") == clip]
+        if fuera:
+            save([it for it in items if it.get("clip") != clip])
+    for it in fuera:
+        (DS / "images" / f"{Path(it['id']).name}.jpg").unlink(missing_ok=True)
+    return len(fuera)
+
+
 def propagate(clip: str) -> int:
     """Reproponer las muestras no revisadas del clip desde las aprobadas más cercanas (movimiento de cámara)."""
     cam = ROOT / "output" / clip / "camera.npz"

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from analytics import biblioteca, posesion
 from analytics.metrics import HI_KMH, SPRINT_KMH, SPRINT_MIN_S
 
 ROOT = Path(__file__).parent
@@ -63,7 +64,7 @@ def ghost_on_pitch(ghost: pd.DataFrame, homs_path: Path, pitch, margin: float = 
     return g[row_in >= 0.5].drop(columns="_in")
 
 
-def main(clip: str, video: str | None = None) -> None:
+def main(clip: str, video: str | None = None, white_team=None) -> None:
     src = ROOT / "output" / clip
     meta = json.loads((src / "meta.json").read_text())
     from analytics.profile import from_meta
@@ -158,6 +159,7 @@ def main(clip: str, video: str | None = None) -> None:
         shape_f[row.frame][row.team_label] = [round(row.width_m, 1), round(row.depth_m, 1)]
 
     ev = [dict(frame=int(e.frame), t=float(e.time_s), type=e.type,
+               release_s=float(e.release_s) if pd.notna(getattr(e, "release_s", None)) else None,
                src=idx.get(e.from_label), dst=idx.get(e.to_label), team=e.team,
                **({"fr": e.from_role, "tr": e.to_role} if "from_role" in events.columns and isinstance(e.from_role, str)
                   and isinstance(e.to_role, str) else {}))
@@ -309,6 +311,24 @@ def main(clip: str, video: str | None = None) -> None:
         official = dict(source="dorsales", by_number=n_num, linked=n_link, conflicts=n_conf, limited=n_lim,
                         ghost_names=ghost_names, goals=[], formations={})
     remap_manual_names(clip, boxes, out_tracks)             # nombres puestos a mano: al jugador de su recuadro
+    remap_track_roles(clip, boxes, out_tracks)              # correcciones de equipo y rol, igual
+    remap_revisiones(clip, boxes, out_tracks, tactics["moments"], fps)
+    from analytics.live_reid import visual_links
+    source = Path(video) if video else ROOT / "sports" / "examples" / "soccer" / "data" / f"{clip}.mp4"
+    if white_team and source.is_file():
+        from analytics.kit_review import inspect_kits, kit_segments
+        meta["visual_kits"] = {white_team:"#eff6ff", ("B" if white_team=="A" else "A"):"#ffdc45"}
+        samples = {f:{i:coords[:4] for i,*coords in row if i>=0} for f,row in enumerate(boxes) if row}
+        segments = kit_segments(inspect_kits(source, samples, 0, n-1, fps), white_team)
+        for i,t in enumerate(out_tracks):
+            if t["role"]=="player":
+                t["kitSegments"] = segments[i]
+    links, _ = visual_links(dets, tracks, fps, source, ROOT / "models/reid_st2.pt")
+    for link in links:
+        if link["dst"] in tid_to_idx and link["src"] in tid_to_idx:
+            target = out_tracks[tid_to_idx[link["dst"]]]
+            target["visualLink"] = dict(parent=tid_to_idx[link["src"]],
+                                        start=link["frame"], end=link["end"])
     from analytics.webdata import pack_track                # formato compacto (analytics/webdata.py)
     for t in out_tracks:
         pack_track(t)
@@ -323,9 +343,11 @@ def main(clip: str, video: str | None = None) -> None:
                 calibration=meta.get("calibration"))
     web = ROOT / "web" / "data"
     web.mkdir(parents=True, exist_ok=True)
-    (web / f"{clip}.json").write_text(json.dumps(data, separators=(",", ":")))
+    tmp = web / f".{clip}.json.tmp"                        # de golpe: nunca queda un partido a medio escribir
+    tmp.write_text(json.dumps(data, separators=(",", ":")))
+    tmp.replace(web / f"{clip}.json")
     video_link = web / f"{clip}.mp4"
-    src_video = Path(video) if video else ROOT / "sports" / "examples" / "soccer" / "data" / f"{clip}.mp4"
+    src_video = source
     if not video_link.exists():
         os.symlink(src_video.resolve(), video_link)
     write_thumbnail(src_video, web / f"{clip}.jpg", n)
@@ -350,29 +372,53 @@ DEMO_CLIPS = ["0bfacc_0", "2e57b9_0", "08fd33_0", "573e61_0", "121364_0"]
 def remap_manual_names(clip: str, boxes: list, tracks: list) -> None:
     """Tras un nuevo análisis las etiquetas de jugador cambian: cada nombre puesto a mano vuelve al jugador que está en
     su recuadro de referencia (analytics/manual_names.py)."""
-    path = ROOT / "web" / "data" / "matches.json"
-    if not path.exists():
-        return
-    matches = json.loads(path.read_text())
-    m = next((x for x in matches if x["id"] == clip), None)
-    if not m or not m.get("players_ref"):
-        return
-    from analytics.manual_names import remap
-    players, refs, lost, changes = remap(m.get("players") or {}, m["players_ref"], boxes, tracks)
-    if not changes:
-        return
-    m["players"], m["players_ref"] = players, refs
-    if lost:
-        m["players_lost"] = {**(m.get("players_lost") or {}), **lost}
-    path.write_text(json.dumps(matches, indent=2, ensure_ascii=False))
+    with biblioteca.editar() as matches:
+        m = next((x for x in matches if x["id"] == clip), None)
+        if not m or not m.get("players_ref"):
+            return
+        from analytics.manual_names import remap
+        players, refs, lost, changes = remap(m.get("players") or {}, m["players_ref"], boxes, tracks)
+        m["players"], m["players_ref"] = players, refs
+        if lost:
+            m["players_lost"] = {**(m.get("players_lost") or {}), **lost}
     for old, new, name in changes:
         print(f"nombre «{name}»: {old} → {new or 'apartado (nadie en su recuadro)'}")
 
 
+def remap_track_roles(clip: str, boxes: list, tracks: list) -> None:
+    """Igual para las correcciones de «Revisar equipos» (track_roles / track_roles_ref)."""
+    with biblioteca.editar() as matches:
+        m = next((x for x in matches if x["id"] == clip), None)
+        if not m or not m.get("track_roles_ref"):
+            return
+        from analytics.manual_names import remap
+        roles, refs, lost, changes = remap(m.get("track_roles") or {}, m["track_roles_ref"], boxes, tracks)
+        m["track_roles"], m["track_roles_ref"] = roles, refs
+    if not changes:
+        return
+    print(f"correcciones de equipo: {len(changes)} reasignadas, {len(lost)} sin jugador en su recuadro")
+
+
+def remap_revisiones(clip: str, boxes: list, tracks: list, moments: list, fps: float) -> None:
+    """«No es el mismo jugador» y los momentos validados o descartados también siguen a su jugador y a su jugada."""
+    from analytics.manual_names import remap_momentos, remap_parejas
+    with biblioteca.editar() as matches:
+        m = next((x for x in matches if x["id"] == clip), None)
+        if not m:
+            return
+        if m.get("fix_no_ref"):
+            m["fix_no"], m["fix_no_ref"] = remap_parejas(m.get("fix_no") or [], m["fix_no_ref"], boxes, tracks)
+        if m.get("feedback"):
+            m["feedback"] = remap_momentos(m["feedback"], moments, fps)
+
+
 def upsert_match(clip: str, meta: dict, summary: dict) -> None:
     """Crea o actualiza la ficha del partido en web/data/matches.json (sin pisar lo que editó el usuario)."""
-    path = ROOT / "web" / "data" / "matches.json"
-    matches = json.loads(path.read_text()) if path.exists() else []
+    with biblioteca.editar() as matches:
+        _upsert(matches, clip, meta, summary)
+
+
+def _upsert(matches: list, clip: str, meta: dict, summary: dict) -> None:
     m = next((x for x in matches if x["id"] == clip), None)
     if m is None:
         demo = clip in DEMO_CLIPS
@@ -402,11 +448,12 @@ def upsert_match(clip: str, meta: dict, summary: dict) -> None:
             t = m.setdefault("teams", {}).setdefault(k, {})
             if t.get("auto_name") or t.get("name", "") in default_names:
                 t["name"] = ab; t["short"] = ab[:3]; t["auto_name"] = True
-    m.update(status="ready", progress=1.0, seconds=meta["seconds"],
-             possession={k: v.get("possession_pct") for k, v in summary["teams"].items()},
+    if m.get("status") not in ("processing", "queued"):     # en la cola manda serve.py: aún le quedan pasos por cerrar
+        m.update(status="ready", progress=1.0)
+    m.update(seconds=meta["seconds"],
+             **posesion.de_archivo(ROOT / "web" / "data" / f"{clip}.json", m),   # la misma cuenta que hacen las páginas
              calib_quality=(meta.get("calibration_check") or {}).get("label"))
     m.pop("error", None)
-    path.write_text(json.dumps(matches, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":
@@ -414,5 +461,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("clip", nargs="?", default="0bfacc_0")
     p.add_argument("--video", help="ruta del vídeo (por defecto, los clips de demostración)")
+    p.add_argument("--white-vs-yellow", choices=["A","B"], help="Equipo blanco en partido diurno contra amarillo con pantalón azul")
     a = p.parse_args()
-    main(a.clip, a.video)
+    main(a.clip, a.video, a.white_vs_yellow)

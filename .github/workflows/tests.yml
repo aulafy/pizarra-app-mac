@@ -28,6 +28,8 @@ jobs:
           # roboflow/sports, the same pinned commit as SETUP.md (not on PyPI)
           uv pip install --python .venv/bin/python --no-deps https://github.com/roboflow/sports/archive/42c80c06b6b65a7f89455b89fe31cdf4c38ba227.zip
       - name: Run tests
+        env:
+          PYTHONPATH: ${{ github.workspace }}
         run: |
           fail=0
           for t in tests/test_*.py; do

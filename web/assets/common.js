@@ -52,6 +52,19 @@ function fmtDate(iso) {
 
 /** Tracks en formato compacto (analytics/webdata.py): x, y y velocidad en enteros de 16 bits (base64); la distancia
  * acumulada (cd), la de alta intensidad (hi) y la velocidad media de 1 s (v1) se derivan aquí, igual que en Python. */
+// Correcciones del entrenador en «Revisar equipos» (match.track_roles: etiqueta -> A | B | GK | REF | X)
+function applyTrackRoles(data, match) {
+  const R = match?.track_roles || {};
+  for (const t of data.tracks || []) {
+    const r = R[t.label]; if (!r) continue;
+    if (r === "A" || r === "B") { t.team = r; if (t.role !== "player") t.role = "player"; }
+    else if (r === "GK") t.role = "goalkeeper";
+    else if (r === "REF") { t.role = "referee"; t.team = null; }
+    else if (r === "X") { t.role = "other"; t.team = null; }
+  }
+  return data;
+}
+
 function expandTracks(data) {
   const fps = data.meta.fps, high = data.thresholds?.high_intensity_kmh ?? 19.8, w = Math.floor(fps);
   const dec = (s, scale) => {
@@ -97,18 +110,69 @@ function expandTracks(data) {
   return data;
 }
 
+// Filas que se abren al pulsarlas (data-pulsa): con el teclado, Intro o la barra hacen lo mismo que el clic
+document.addEventListener("keydown", (e) => {
+  const el = e.target;
+  if ((e.key !== "Enter" && e.key !== " ") || !el.matches?.("[data-pulsa]")) return;
+  e.preventDefault(); e.stopPropagation();
+  const clave = ["i", "mid", "frame", "f", "sort", "id", "clip"].find((k) => el.dataset[k] != null), sel = clave && `[data-pulsa][data-${clave}="${CSS.escape(el.dataset[clave])}"]`;
+  el.click();
+  if (sel && !el.isConnected) document.querySelector(sel)?.focus({ preventScroll: true });   // la lista se ha vuelto a pintar
+});
+
+/** Copia un texto. En la ventana de la app el portapapeles moderno puede no estar permitido: queda el de siempre. */
+async function copyText(txt) {
+  try { await navigator.clipboard.writeText(txt); return true; } catch { /* sigue */ }
+  const a = document.createElement("textarea"); a.value = txt; a.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(a); a.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch { /* sin permiso */ }
+  a.remove(); return ok;
+}
+
+/** Segundos que faltan de un análisis, redondeados como los diría una persona. */
+function etaText(s) {
+  if (s == null || !Number.isFinite(s)) return "";
+  if (s < 60) return "queda menos de 1 min";
+  const m = s / 60;
+  if (m < 10) return Math.round(m) === 1 ? "queda 1 min" : `quedan unos ${Math.round(m)} min`;
+  const cinco = Math.round(m / 5) * 5, h = Math.floor(cinco / 60), resto = cinco % 60;
+  if (cinco < 60) return `quedan unos ${cinco} min`;
+  return resto ? `quedan unas ${h} h ${resto} min` : `quedan unas ${h} h`;
+}
+
+const MIN_PLAYER_SPEED_S = 60;                          // «por minuto» pide al menos un minuto medido: con 37 s salían 206 m/min
+
+/** fetch que, si Pizarra está cerrada, lo dice en vez de «Failed to fetch»; y si contesta con error, trae su motivo y su código. */
+async function pedir(path, opts = {}) {
+  let r;
+  try { r = await fetch(path, opts); }
+  catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw Object.assign(new Error("Pizarra no responde. Ábrela de nuevo y vuelve a intentarlo."), { caida: true });
+  }
+  if (r.ok) return r;
+  const txt = await r.text().catch(() => "");
+  throw Object.assign(new Error(txt && !/^\s*</.test(txt) ? txt : r.status === 404 ? "No se encuentra lo que se ha pedido" : "Pizarra no ha podido hacerlo"), { status: r.status });
+}
+
+/** Lo que se ve si una página de partido no puede abrirse. Nunca se queda en «Cargando…». */
+function noAbre(e, sel = "main") {
+  const main = document.querySelector(sel);
+  if (!main) return;
+  const que = e.caida ? "Pizarra no responde. Ábrela de nuevo y pulsa «Reintentar»." : e.status === 404 ? "No se encontró el partido o todavía no tiene datos."
+    : "No se pudieron leer los datos de este partido.";
+  main.innerHTML = `<div class="card" role="alert" style="padding:24px;grid-column:1/-1"><p style="margin:0 0 14px">${esc(que)}</p>
+    <button class="btn primary" type="button">Reintentar</button> <a class="btn" href="index.html">Volver a la biblioteca</a></div>`;
+  main.querySelector("button").onclick = () => location.reload();
+  if (!e.caida && !e.status) console.error(e);
+}
+
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
-  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  const r = await pedir(path, opts);
   return r.headers.get("content-type")?.includes("json") ? r.json() : r.text();
 }
 
-/** Color de texto legible sobre un fondo dado (negro sobre colores claros). */
-function inkOn(hex) {
-  const n = parseInt(String(hex || "#000").slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#0b0f0d" : "#ffffff";
-}
+/** Color de texto sobre un fondo dado: de blanco y casi negro, el que más contraste. */
+function inkOn(hex) { return contrast(hex, "#ffffff") >= contrast(hex, "#0b0f0d") ? "#ffffff" : "#0b0f0d"; }
 
 function _rgb(hex) { const n = parseInt(String(hex || "#000").slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 function _lum([r, g, b]) {
@@ -150,7 +214,7 @@ function teamInfo(match, key) {
     short: t.short || initials(t.name) || key,
     color: t.color || DEFAULT_COLORS[key],           // color real de la equipación (escudos, puntos del minimapa)
     ui: readable(t.color || DEFAULT_COLORS[key]),     // para texto, barras y líneas sobre la interfaz oscura
-    ink: readable(t.color || DEFAULT_COLORS[key], "#ffffff"),   // para texto, barras y líneas en el informe (papel)
+    ink: readable(t.color || DEFAULT_COLORS[key], "#ffffff", 4.5),   // para texto, barras y líneas en el informe (papel)
   };
 }
 
@@ -162,7 +226,7 @@ function playerName(match, label) {
 function toast(msg, ms = 2200) {
   document.querySelectorAll(".toast").forEach((t) => t.remove());   // un aviso nuevo sustituye al anterior
   const el = document.createElement("div");
-  el.className = "toast"; el.textContent = msg;
+  el.className = "toast"; el.setAttribute("role", "status"); el.textContent = msg;
   document.body.appendChild(el);
   setTimeout(() => el.remove(), ms);
 }
@@ -336,7 +400,10 @@ function momentText(m, nameFn0) {
     case "linea_desalineada": return `Escalón de ${fmt(m.value)} m en la última línea. ${p(0)} queda descolgado respecto a ${m.players.slice(1).map((l) => esc(nameFn(l))).join(", ") || "sus compañeros"}.`;
     case "hueco_centrales": return `Hueco de ${fmt(m.value)} m entre los centrales ${p(0)} y ${p(1)} con el balón en campo propio.`;
     case "inferioridad_balon": return `Defendiendo en campo propio: ${x.atacantes} rivales contra ${x.defensores} defensores a menos de ${fmt(x.radio)} m del balón.`;
-    case "salida_sin_apoyos": return `Con el balón en campo propio: ${x.atacantes} rivales presionando y solo ${x.defensores} compañero${x.defensores === 1 ? "" : "s"} a menos de ${fmt(x.radio)} m para apoyar.`;
+    case "salida_sin_apoyos": {
+      const apoyo = x.defensores === 0 ? "ningún compañero" : `${x.defensores < x.atacantes ? "solo " : ""}${x.defensores} compañero${x.defensores === 1 ? "" : "s"}`;
+      return `Con el balón en campo propio: ${x.atacantes} rivales presionando y ${apoyo} a menos de ${fmt(x.radio)} m para apoyar.`;
+    }
     case "ataque_estrecho": return `Ataque con solo ${fmt(m.value)} m de anchura durante ${fmt(m.dur, 1)} s.`;
     case "sin_presion": return `Tras la pérdida de ${p(0)}, ${m.value <= 0 ? "ningún compañero" : "solo un compañero"} a menos de ${fmt(x.radio)} m del balón en los ${fmt(x.ventana)} s siguientes.`;
     case "presion_inmediata": return `${fmt(m.value)} jugadores a menos de ${fmt(x.radio)} m del balón en los ${fmt(x.ventana)} s siguientes a la pérdida de ${esc(nameFn(x.pierde || "?"))}.`;
@@ -345,6 +412,21 @@ function momentText(m, nameFn0) {
       : `En ${fmt(x.ventana)} s no hubo ${x.jugadores} jugadores por detrás del balón tras la pérdida de ${p(0)}.`;
     default: return "";
   }
+}
+
+/** Menú de un partido: el mismo en todas sus páginas. */
+function matchNav(id, active) {
+  document.getElementById("navExtra").innerHTML = [["partido", "Análisis"], ["calibrar", "Calibrar"], ["informe", "Informe"],
+    ["equipos", "Equipos"], ["evolucion", "Cuaderno técnico"]].map(([p, t]) =>
+    `<a${p === active ? ' class="active" aria-current="page"' : ""} href="${p}.html?id=${encodeURIComponent(id)}">${t}</a>`).join("");
+  const nav = document.getElementById("navExtra"), a = nav.querySelector(".active");
+  if (a && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = a.offsetLeft - nav.offsetLeft - 24;   // en el móvil, que se vea dónde estás
+}
+/** Menú de las páginas que no son de un partido. La edición pública no lleva las experimentales. */
+function libraryNav(active) {
+  document.getElementById("navExtra").innerHTML = [["index", "Partidos"], ["evolucion", "Cuaderno técnico"],
+    ...(window.PIZARRA_EDITION === "public" ? [] : [["previa", "Previa"]]), ...(active === "revisar" ? [["revisar", "Dataset de calibración"]] : [])].map(([p, t]) =>
+    `<a${p === active ? ' class="active" aria-current="page"' : ""} href="${p}.html">${t}</a>`).join("");
 }
 
 /** Cabecera común. active: "library" | "match" | "report" */
@@ -368,6 +450,61 @@ document.addEventListener("click", (e) => {
   }
 });
 
+// ---------- ritmo del equipo: una sola cuenta para el análisis y el informe ----------
+// Con menos de 10 minutos-jugador de velocidad fiable no es representativo. Y una media de equipo por encima de
+// TEAM_MPM_MAX no es humana (un partido profesional ronda los 105-120 m/min): es la calibración o que la cámara solo
+// enseña a los que corren. En los dos casos no se da cifra.
+const TEAM_SPEED_MIN_S = 600, TEAM_MPM_MAX = 140;
+function teamPace(dist, hi, sprints, vsecs) {
+  const mpm = vsecs > 0 ? (dist / vsecs) * 60 : null;
+  const why = vsecs < TEAM_SPEED_MIN_S ? "pocos" : mpm > TEAM_MPM_MAX ? "inverosimil" : null;
+  return why ? { mpm: null, hi90: null, spr90: null, paceWhy: why }
+    : { mpm, hi90: (hi / vsecs) * 5400, spr90: (sprints / vsecs) * 5400, paceWhy: null };
+}
+/** Un jugador sin m/min: le falta un minuto de velocidad bien medida (MIN_PLAYER_SPEED_S). */
+const MPM_WHY = "Hace falta al menos 1 minuto de velocidad bien medida";
+/** Por qué no se dan los metros por minuto, la alta intensidad y los sprints de un equipo (null si se dan). */
+const paceWhyNote = (why) => why === "pocos" ? "sin 10 minutos-jugador de velocidad medida"
+  : why === "inverosimil" ? "la velocidad medida no es creíble (el campo resbala)" : null;
+// Con tan poco tiempo, «0,08 km» no es la distancia del equipo: es que no se ha podido medir.
+const teamKm = (t) => (t.paceWhy === "pocos" ? null : t.dist / 1000);
+// La posesión se reparte solo sobre el tiempo con dueño conocido: siempre se dice cuánto es
+function possessionShare(poss, tracks) {
+  let n = 0;
+  for (const i of poss) if (i >= 0 && (tracks[i].team === "A" || tracks[i].team === "B")) n++;
+  return poss.length ? n / poss.length : 0;
+}
+/** ¿Se puede repartir la posesión entre equipos? Igual en todas las páginas (y en analytics/posesion.py). */
+const teamsDoubtful = (meta, match) => meta?.team_relabel?.agree < 0.5 && !match?.teams_checked;
+const teamsNote = (id) => `<b>Las equipaciones se distinguen mal en este vídeo.</b> No se enseña la posesión, y los pases, la distancia y las demás cifras por equipo pueden estar mal repartidas. <a href="equipos.html?id=${encodeURIComponent(id)}">Revisar los equipos</a>`;
+const possessionNote = (share) => `sobre el ${fmt(100 * share)} % del tiempo`;
+
+/** Un reparto de posesión sale al menos del 10 % del tiempo: un «16 – 84» puede venir de 7 segundos en 10 minutos. */
+const POSS_MIN = 0.1;
+const possShown = (share, doubtful) => !doubtful && share >= POSS_MIN;
+/** Pases y pérdidas contados: con menos del 10 % del tiempo con dueño no se dan (un «0 pases» sería falso). */
+const passCount = (n, share) => (share >= POSS_MIN ? n : null);
+/** Anchura y profundidad medias: igual, desde el 10 % del tiempo (unos segundos no son la forma de un equipo). */
+const formaConBase = (width, depth, share) => (share >= POSS_MIN ? { width, depth } : { width: null, depth: null });
+/** Dominio, entradas, presión y pases salen del tiempo en que se sabe quién tiene el balón. Con menos de la mitad del
+ * vídeo, o sin distinguir bien los equipos, no se enseñan: un «82 %» puede salir de unos segundos (analytics/posesion.py). */
+const STYLE_MIN = 0.5;
+const styleShown = (share, doubtful) => !doubtful && share >= STYLE_MIN;
+const styleNote = (share, doubtful) => styleShown(share, doubtful)
+  ? `Dominio territorial, entradas, presión y tipos de pase: ${possessionNote(share)}, el que tiene balón asignado.`
+  : doubtful ? "No se enseñan el dominio territorial, las entradas, la presión ni los tipos de pase: las equipaciones se distinguen mal."
+    : `No se enseñan el dominio territorial, las entradas, la presión ni los tipos de pase: solo se sabe quién tiene el balón el ${fmt(100 * share)} % del tiempo, y hace falta la mitad.`;
+
+/** Sobre qué parte del tramo salen la anchura y la profundidad de cada equipo (M-07). */
+const shapeNote = (nameA, shareA, nameB, shareB) =>
+  `Anchura y profundidad sobre el ${fmt(100 * shareA)} % del tiempo (${nameA}) y el ${fmt(100 * shareB)} % (${nameB}). Solo cuentan los jugadores a la vista.`;
+
+/** Fila «Espacio» de las comparativas y su explicación; null si no se puede calcular (espacio.js). */
+function spaceRow(d, match, fa, fb) {
+  const e = teamsDoubtful(d.meta, match) ? null : Espacio.media(d, fa, fb, { L: PITCH.L, W: PITCH.W, inv: homInv });
+  return e && { A: e.A, B: e.B, note: `Espacio (beta): a qué parte del campo llegaría antes cada equipo. Media ${possessionNote(e.parte)}, solo lo que ve la cámara.` };
+}
+
 // ---------- fiabilidad de cada cifra (regla del producto: ninguna cifra sin su fiabilidad) ----------
 // «beta»: cifra en pruebas, aún sin certificado (comparación con GPS o etiquetado). Las de equipo pasan a beta solo
 // si el campo se reconoce en menos de la mitad del vídeo; las de cada jugador son beta hasta tener el examen con GPS.
@@ -383,4 +520,53 @@ function betaTag(kind, meta) {
     ? `Cifra en pruebas: el campo solo se reconoce en el ${pct} % del vídeo, así que puede no representar el partido entero.`
     : `Cifra en pruebas: aún no está comparada con GPS, su error no está medido.${where} Un jugador puede salir partido en varios tramos.`;
   return ` <span class="beta-tag" tabindex="0" title="${txt.replace(/"/g, "&quot;")}">beta</span>`;
+}
+
+// Validación cruzada: el punto examinado no participa en el ajuste.
+function independentErrors(pairs) {
+  const errors = [];
+  pairs.forEach(([[x,y],dst],i)=>{
+    const H = homSolve(pairs.filter((_,j)=>i!==j));
+    if (!H || !H.every(Number.isFinite)) return;
+    const point = homApply(H,x,y);
+    if (!point || !point.every(Number.isFinite)) return;
+    const delta = dst.map((v,k)=>Number.isFinite(v) ? point[k]-v : 0);
+    errors.push(Math.hypot(...delta));
+  });
+  return errors;
+}
+
+// Comparación geométrica sobre detecciones originales. Las distancias son
+// diferencias de proyección en la plantilla, no errores contra una verdad externa.
+function comparePlayerFeet(boxes, tracks, matrices, meta) {
+  const [length, width] = meta.pitch_m;
+  const pairs = [];
+  let outside = 0, missing = 0;
+  const counts = new Map();
+  for (const [id] of boxes) counts.set(id, (counts.get(id) || 0) + 1);
+  function project(H, x, y) {
+    const sign = Math.sign(H[6]*meta.width/2 + H[7]*meta.height*.75 + H[8]);
+    const q = sign && homApply(H,x,y,sign);
+    return q && q.every(Number.isFinite) ? q : null;
+  }
+  for (const [id,x1,y1,x2,y2] of boxes) {
+    const track = tracks[id];
+    if (track?.role === "referee") continue;
+    if (!Number.isInteger(id) || id<0 || !["player","goalkeeper"].includes(track?.role) ||
+        counts.get(id)!==1 || ![x1,y1,x2,y2].every(Number.isFinite) ||
+        x2<=x1 || y2<=y1 || y2>=meta.height-1 || x1<0 || x2>meta.width) {
+      missing++;
+      continue;
+    }
+    const foot = [(x1+x2)/2,y2];
+    const current = project(matrices.current,...foot);
+    const robust = project(matrices.robust,...foot);
+    if (!current || !robust || [current,robust].some(([x,y])=>x<0||y<0||x>length||y>width)) {
+      outside++;
+      continue;
+    }
+    pairs.push({id,foot,current,robust,delta:Math.hypot(current[0]-robust[0],current[1]-robust[1])});
+  }
+  pairs.sort((a,b)=>b.delta-a.delta);
+  return {pairs,outside,missing};
 }

@@ -23,6 +23,7 @@ OUTLIER_MAX_SHARE = 0.2   # el grupo de árbitros/otros no puede tener más de e
 OUTLIER_MIN_DIST = 1.5    # … y debe estar al menos así de lejos de los equipos (en unidades de separación)
 GOOD_SEPARATION = 2.0     # separación (distancia entre centros / dispersión) a partir de la que el reparto es claro
 IMBALANCE = 0.8           # más de este reparto en un equipo = reparto sospechoso
+NEUTRAL_CHROMA = 8.0      # croma (a*, b* respecto al gris) por debajo del que un grupo es «sin color»
 MIN_DELTA = 15.0          # distancia mínima entre los colores de los dos equipos (Lab con L rebajado; ruido ≈ 5)
 
 
@@ -89,6 +90,18 @@ def color_partition(X: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, float]:
             d = min(np.linalg.norm(c[small] - c[k]) for k in teams) / max(within, 3.0)
             if d >= OUTLIER_MIN_DIST:
                 best, best_sep = lab, sep
+        # Grupo neutro grande (sombras, ropa oscura de la grada, gente borrosa) y dos grupos con color claro: los equipos
+        # son los de color aunque el neutro sea el mayor (7ec8: neutro 52 %, amarillo 26 %, rojo 21 %).
+        c3 = [np.average(X[l3 == k], axis=0, weights=w[l3 == k]) for k in range(3)]
+        chroma = [float(np.hypot(c[1] - 128, c[2] - 128)) for c in c3]
+        neu = int(np.argmin(chroma))
+        col = [k for k in range(3) if k != neu]
+        if chroma[neu] < NEUTRAL_CHROMA and min(chroma[k] for k in col) > 2 * NEUTRAL_CHROMA:
+            lab = np.full(len(X), -1)
+            lab[l3 == col[0]], lab[l3 == col[1]] = 0, 1
+            sep = separation(X, lab)
+            if sep >= GOOD_SEPARATION:
+                best, best_sep = lab, sep
     return best, best_sep
 
 
@@ -107,7 +120,10 @@ def refine(votes: dict, track_colors: dict, track_weight: dict | None = None) ->
     sep_s = separation(X[known], sig[known]) if known.sum() >= 4 else 0.0
     imb_s = float(max((w[known] * (sig[known] == k)).sum() for k in (0, 1)) / max(w[known].sum(), 1e-9)) if known.any() else 1.0
     rep.update(siglip_separation=round(sep_s, 2), siglip_imbalance=round(imb_s, 2), color_separation=round(sep_c, 2))
-    use_color = sep_c >= GOOD_SEPARATION and (imb_s > IMBALANCE or sep_c > 1.5 * sep_s)
+    # si el color ha apartado un grupo neutro grande (más que el máximo de árbitros), SigLIP mezcla ese grupo con un
+    # equipo: manda el color
+    neutral_out = float(w[lab_c < 0].sum() / w.sum()) > OUTLIER_MAX_SHARE
+    use_color = sep_c >= GOOD_SEPARATION and (imb_s > IMBALANCE or sep_c > 1.5 * sep_s or neutral_out)
     if not use_color:
         if max(sep_s, sep_c) < GOOD_SEPARATION:
             rep["warning"] = "los colores de los equipos no se distinguen bien: revisa la asignación"

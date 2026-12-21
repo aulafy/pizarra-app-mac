@@ -8,7 +8,7 @@ Estructura:
 Al abrir, el código se copia a ~/Library/Application Support/Pizarra/app (ahí van también partidos y modelos, que
 sobreviven a las actualizaciones) y se arranca desde ahí.
 
-Uso: .venv/bin/python desktop/build_bundle.py [--out dist] [--no-dmg]
+Uso: .venv/bin/python desktop/build_bundle.py [--out dist] [--no-dmg] [--publico REPO] [--publicar-nuevos]
 """
 from __future__ import annotations
 
@@ -32,7 +32,16 @@ def run(cmd, **kw):
 
 def main() -> None:
     ap = argparse.ArgumentParser(); ap.add_argument("--out", default=str(ROOT / "dist")); ap.add_argument("--no-dmg", action="store_true")
+    ap.add_argument("--publico", default=str(ROOT.parent / "pizarra-public"), help="repositorio público: la app lleva lo mismo")
+    ap.add_argument("--publicar-nuevos", action="store_true", help="incluir archivos que aún no son públicos (lo decide el autor)")
+    ap.add_argument("--sin-verificar", action="store_true", help="construir aunque no conste el examen completo (solo para probar)")
     a = ap.parse_args()
+    if not a.sin_verificar:                                  # una versión para clubes solo sale si lo ha pasado todo
+        sys.path.insert(0, str(ROOT))
+        from tools.verificar_todo import consta
+        motivo = consta()
+        if motivo:
+            sys.exit(f"No se construye: {motivo}. Pasa antes tools/verificar_todo.py (o usa --sin-verificar solo para probar).")
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     app = out / "Pizarra.app"
     if app.exists():
@@ -62,7 +71,7 @@ def main() -> None:
     sys.path.insert(0, str(ROOT))
     try:
         from tools.publish_public import main as publish      # proyecto principal: se filtra la edición pública
-        publish(res / "app")
+        publish(res / "app", a.publicar_nuevos, Path(a.publico).expanduser())
     except ImportError:                                      # copia del repositorio público: ya es la edición pública
         files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"],
                                capture_output=True, text=True, check=True).stdout.splitlines()
@@ -96,13 +105,14 @@ def main() -> None:
     launcher = app / "Contents" / "MacOS" / "Pizarra"
     launcher.write_text("""#!/bin/zsh
 # Pizarra: copia el código a ~/Library/Application Support/Pizarra/app (si es otra versión) y lo abre con el Python
-# que va dentro de la app. Partidos, vídeos y modelos se quedan en esa carpeta y sobreviven a las actualizaciones.
+# que va dentro de la app. Partidos, cuaderno, copias de seguridad, calibraciones, vídeos y modelos se quedan en esa
+# carpeta y sobreviven a las actualizaciones (tests/test_actualizar_app.py).
 R="$(cd "$(dirname "$0")/../Resources" && pwd)"
 SUP="$HOME/Library/Application Support/Pizarra"
 APP="$SUP/app"
 mkdir -p "$APP" "$HOME/Library/Logs/Pizarra"
 if [ "$(cat "$APP/.version" 2>/dev/null)" != "$(cat "$R/app/.version")" ]; then
-  rsync -a --delete --exclude models --exclude output --exclude uploads --exclude web/data "$R/app/" "$APP/"
+  rsync -a --delete --exclude models --exclude output --exclude uploads --exclude copias --exclude web/data --exclude web/dataset "$R/app/" "$APP/"
 fi
 mkdir -p "$APP/web/data" "$APP/uploads" "$APP/output" "$APP/models"
 [ -f "$APP/web/data/matches.json" ] || echo "[]" > "$APP/web/data/matches.json"

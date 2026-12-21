@@ -16,6 +16,9 @@ from pathlib import Path
 
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from analytics import biblioteca  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 ap = argparse.ArgumentParser(); ap.add_argument("clip"); ap.add_argument("--no-recompute", action="store_true")
@@ -58,21 +61,19 @@ if not a.no_recompute:
 # 3) nombres: etiqueta nueva de cada grupo → "10 · Nombre" o "10"
 players = pd.read_csv(out / "players.csv", usecols=["track_id", "label", "team"])
 lab_of = dict(zip(players["track_id"], players["label"]))
-mp = ROOT / "web" / "data" / "matches.json"
-data = json.loads(mp.read_text())
-m = next(x for x in data if x.get("id") == a.clip)
-roster = m.get("roster") or {}
-names = dict(m.get("players") or {})
-added = 0
-for (team, num), mem in groups.items():
-    lab = lab_of.get(mem[0])
-    if not lab or names.get(lab):
-        continue
-    hit = next((e for e in roster.get(team, []) if e.get("num") == num), None)
-    names[lab] = f"{num} · {hit['name']}" if hit else str(num)
-    added += 1
-m["players"] = names
-mp.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+with biblioteca.editar() as data:
+    m = next(x for x in data if x.get("id") == a.clip)
+    roster = m.get("roster") or {}
+    names = dict(m.get("players") or {})
+    added = 0
+    for (team, num), mem in groups.items():
+        lab = lab_of.get(mem[0])
+        if not lab or names.get(lab):
+            continue
+        hit = next((e for e in roster.get(team, []) if e.get("num") == num), None)
+        names[lab] = f"{num} · {hit['name']}" if hit else str(num)
+        added += 1
+    m["players"] = names
 print(f"nombres puestos: {added} (con plantilla: {sum(1 for v in names.values() if '·' in v)})")
 if not a.no_recompute:
     subprocess.run([sys.executable, "export_web.py", a.clip, "--video", str(ROOT / "uploads" / f"{a.clip}.mp4")], cwd=ROOT, check=True)

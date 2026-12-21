@@ -8,7 +8,7 @@
       [null, "Bienvenido a Pizarra", "Analiza vídeos de tus partidos en este ordenador: jugadores en el campo, posesión, forma del equipo, físico e informe para el entrenador. Nada se sube a internet."],
       ["#uploadBtn", "Subir partido", "Empieza aquí: elige el vídeo, indica el formato (fútbol 11, 8, 7…) y los colores de los equipos. Dentro tienes los consejos para grabar bien."],
       [".search, input[type=search], #search", "Buscar", "Encuentra un partido por equipo, competición o campo."],
-      ["[data-status]", "Filtros", "Todos, solo los listos o los que se están analizando. Un partido de 10 minutos tarda entre 45 y 60 minutos."],
+      ["[data-status]", "Filtros", "Todos, solo los listos o los que se están analizando. La tarjeta dice cuánto queda: un partido entero lleva horas."],
       [".match-actions .btn.primary", "Abrir análisis", "El vídeo con los jugadores marcados, el minimapa y todas las métricas del partido."],
       [".match-actions a[href^='informe']", "Informe", "Resumen para el entrenador, listo para guardar en PDF."],
       ["[data-menu]", "Más opciones", "Cambiar los nombres de los equipos, leer dorsales, poner el resultado, calibrar el campo o borrar el partido."],
@@ -36,6 +36,20 @@
       ["#slider", "3 · Otros fotogramas", "Repite en 2 o 3 momentos distintos, sobre todo si la cámara gira."],
       ["#applyBtn", "4 · Aplicar", "Recalcula el partido con la nueva calibración."],
     ],
+    equipos: [
+      [null, "Revisar equipos", "Pizarra separa los equipos por el color de la camiseta y a veces se equivoca. Un par de minutos aquí mejoran la posesión, los pases y el informe."],
+      ["#legend", "Colores", "El borde de cada recuadro dice en qué grupo está: un equipo, el otro, portero, árbitro o no es un jugador."],
+      ["#grid", "Corregir", "Haz clic en un recuadro para pasarlo al grupo siguiente. Los que llevan «?» son los más dudosos: empieza por ellos. Se guarda solo."],
+      ["#teamsOk", "Confirmar", "Cuando estén bien, confírmalo y vuelve a verse la posesión en todas las páginas."],
+    ],
+    evolucion: [
+      [null, "Cuaderno del entrenador", "Del partido al próximo entrenamiento: revisa jugadas, escribe el plan y compara con partidos anteriores. Se guarda con el partido, en este Mac."],
+      ["#metrics", "Cifras del equipo", "Cada una dice sobre qué parte del vídeo se ha calculado. En pases y pérdidas solo cuentan las jugadas que confirmas."],
+      ["#plays", "Jugadas", "Lo que Pizarra ha encontrado queda pendiente hasta que lo miras. Elige una para verla en el vídeo."],
+      ["#judge", "Tu decisión", "Confirma o descarta la jugada, di quién participa y deja un comentario."],
+      ["#prompt", "Plan de entrenamiento", "Qué mantener, qué entrenar y cómo lo comprobarás en el próximo partido."],
+      ["#link", "Histórico", "Une este partido con los anteriores del mismo equipo para ver su evolución."],
+    ],
   };
   const steps = STEPS[page];
   if (!steps) return;
@@ -46,6 +60,7 @@
   css.textContent = `
   .tour-ring{position:fixed;z-index:9998;border:2px solid #9be26b;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.55);pointer-events:none;transition:all .2s}
   .tour-card{position:fixed;z-index:9999;max-width:340px;background:#141a17;color:#e8efe9;border:1px solid #2c3a31;border-radius:12px;padding:14px 16px;font:14px/1.45 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  @media print{.tour-ring,.tour-card,.tour-help{display:none!important}}   /* nunca en el PDF ni al imprimir */
   .tour-card h4{margin:0 0 6px;font-size:15px}
   .tour-card p{margin:0 0 12px;color:#b9c6bd}
   .tour-card .row{display:flex;gap:8px;align-items:center}
@@ -78,6 +93,7 @@
     card.querySelector(".next").textContent = tr(i + 1 < S.length ? "Siguiente" : "Entendido");
     card.querySelector(".skip").onclick = end;
     card.querySelector(".next").onclick = () => { i++; show(); };
+    card.setAttribute("role", "dialog"); card.setAttribute("aria-label", tr("Guía")); card.querySelector(".next").focus({ preventScroll: true });
     place();
   }
   // la página se vuelve a pintar (la lista se refresca, el vídeo carga): el recuadro y la tarjeta siguen al elemento
@@ -114,7 +130,10 @@
   function start() {
     addHelp(); setInterval(addHelp, 1500);
     let seen = false; try { seen = localStorage.getItem(KEY) === "1"; } catch { /* */ }
-    if (!seen) setTimeout(() => window.pizarraTour(), page === "partido" || page === "informe" ? 2500 : 900);
+    // el PDF lo genera un Chrome sin cabeza que siempre es «primera vez»: sin guía (si no, tapa páginas enteras)
+    if (/HeadlessChrome/.test(navigator.userAgent) || navigator.webdriver) seen = true;
+    // si ya ha abierto un formulario, la guía no se pone encima: queda en «?»
+    if (!seen) setTimeout(() => { if (!document.querySelector(".modal-bg:not([hidden])")) window.pizarraTour(); }, page === "partido" || page === "informe" ? 2500 : 900);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

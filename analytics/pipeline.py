@@ -10,6 +10,8 @@ Mejoras sobre el ejemplo de roboflow/sports:
 - Campo real de 105 x 68 m (el config original usa 120 x 70).
 """
 from __future__ import annotations
+import os
+import sys
 
 import time
 from collections import Counter, defaultdict
@@ -78,6 +80,11 @@ class Settings:
     pitch: Pitch = DEFAULT_PITCH   # perfil del partido: medidas, formato, categoría (analytics/profile.py)
     tiles: str = "auto"            # detección en mosaico: auto (panorámico o imagen grande), on, off
     cmc: bool = True               # compensar el movimiento de cámara en el seguimiento (analytics/cmc.py)
+    persons: str = "auto"          # cajas de persona: "rfdetr" (RF-DETR afinado, Apache 2.0), "yolo" o "auto" (rfdetr si está)
+    reid: str = "auto"             # seguimiento con huella de apariencia (models/reid_st2.pt): "on", "off" o "auto" (si está)
+    comprobar_encuadre: bool = False   # parar antes de empezar si el plano es demasiado cercano (analytics/encuadre.py)
+    cortes: tuple = ()             # fotogramas donde empieza otro archivo (analytics/partes.py): corte seguro
+    live: str | None = None        # partido cuya vista en directo se va guardando (analytics/directo.py)
     multiscale: str = "auto"       # con mosaico, también el fotograma entero (jugadores cerca de la cámara): auto, on, off
 
 
@@ -147,7 +154,12 @@ def frame_hist(frame: np.ndarray) -> np.ndarray:
 
 
 def crops_of(frame: np.ndarray, xyxy: np.ndarray) -> list[np.ndarray]:
-    return [sv.crop_image(frame, b) for b in xyxy]
+    h, w = frame.shape[:2]                                  # nunca un recorte vacío: tiraría el análisis entero
+    out = []
+    for x1, y1, x2, y2 in np.asarray(xyxy, float).reshape(-1, 4):
+        a, b = int(min(max(round(x1), 0), w - 1)), int(min(max(round(y1), 0), h - 1))
+        out.append(frame[b:max(b + 1, min(int(round(y2)), h)), a:max(a + 1, min(int(round(x2)), w))])
+    return out
 
 
 COREML_DIR = next((d for d in (Path(__file__).resolve().parents[1] / "models", Path(__file__).resolve().parents[1] / "models_coreml")
@@ -187,7 +199,41 @@ def tile_offsets(length: int, tile: int, step: int) -> list[int]:
     return list(range(0, last, step)) + [last]
 
 
+_POOL = None
+
+
+def _pool():
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _POOL = ThreadPoolExecutor(max_workers=3)
+    return _POOL
+
+
+_POOL_RF = None
+
+
+def _pool_rf():
+    global _POOL_RF
+    if _POOL_RF is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _POOL_RF = ThreadPoolExecutor(max_workers=2)       # aparte del otro: quien espera aquí ya ocupa uno de aquel
+    return _POOL_RF
+
+
 def detect(det, frame, s, det_kw, tile_size: int | None = None) -> "sv.Detections":
+    if getattr(s, "persons", "yolo") == "rfdetr":   # "auto" se concreta antes con resolve_detectors
+        # RF-DETR en otro hilo mientras YOLO trabaja: torch suelta el GIL en la GPU y se solapan las partes de CPU
+        rf = _pool().submit(detect_rfdetr, frame, s.det_conf)
+        d = _detect_yolo(det, frame, s, det_kw, tile_size)
+        return fuse_persons(d, rf.result())
+    return _detect_yolo(det, frame, s, det_kw, tile_size)
+
+
+_YOLO_BATCH = True
+
+
+def _detect_yolo(det, frame, s, det_kw, tile_size: int | None = None) -> "sv.Detections":
     h, w = frame.shape[:2]
     if not use_tiles(w, h, s):
         return sv.Detections.from_ultralytics(det(frame, conf=s.det_conf, verbose=False, **det_kw)[0])
@@ -196,13 +242,23 @@ def detect(det, frame, s, det_kw, tile_size: int | None = None) -> "sv.Detection
         raise ValueError("la tesela debe tener al menos 2 píxeles")
     step = int(tile * 0.8)                                # 20 % de solape: nadie queda partido en dos
     parts = []
-    for y0 in tile_offsets(h, tile, step):
-        for x0 in tile_offsets(w, tile, step):
-            r = det(frame[y0:y0 + tile, x0:x0 + tile], conf=s.det_conf, verbose=False, **det_kw)[0]
-            dd = sv.Detections.from_ultralytics(r)
-            if len(dd):
-                dd.xyxy = dd.xyxy + np.array([x0, y0, x0, y0], dtype=dd.xyxy.dtype)
-                parts.append(dd)
+    org = [(x0, y0) for y0 in tile_offsets(h, tile, step) for x0 in tile_offsets(w, tile, step)]
+    # todas las teselas en una sola llamada (lote): mismo resultado, la GPU no espera entre tesela y tesela
+    crops = [frame[y0:y0 + tile, x0:x0 + tile] for x0, y0 in org]
+    global _YOLO_BATCH
+    res = None
+    if _YOLO_BATCH:
+        try:
+            res = det(crops, conf=s.det_conf, verbose=False, **det_kw)
+        except Exception:  # noqa: BLE001  (modelos exportados con lote fijo de 1, p. ej. Core ML)
+            _YOLO_BATCH = False
+    if res is None:
+        res = [det(c, conf=s.det_conf, verbose=False, **det_kw)[0] for c in crops]
+    for (x0, y0), r in zip(org, res):
+        dd = sv.Detections.from_ultralytics(r)
+        if len(dd):
+            dd.xyxy = dd.xyxy + np.array([x0, y0, x0, y0], dtype=dd.xyxy.dtype)
+            parts.append(dd)
     # el modelo falla con jugadores grandes en la entrada: en una tesela casi a resolución nativa, un jugador cerca de
     # la cámara (140 px) no sale ni con confianza 0,05 y en el fotograma entero (reducido a la mitad) sale con 0,88.
     # Mosaico para los lejanos + fotograma entero para los cercanos: trípode bajo 22 → 27 personas por fotograma y
@@ -224,7 +280,180 @@ def detect(det, frame, s, det_kw, tile_size: int | None = None) -> "sv.Detection
     return d
 
 
-def new_tracker(track_fps: int) -> "sv.ByteTrack":
+RFDETR_WEIGHTS = MODELS / "rfdetr_st2.pth"   # tools/entrenar_rfdetr.py (SoccerTrack v2, una clase «persona»)
+RFDETR_TILE = 704
+_RFDETR = None
+RFDETR_MIN_OVERLAP = 96   # px de solape mínimo entre teselas (un jugador lejano mide ~30-60 px de ancho)
+RFDETR_HALF = True        # media precisión en el predictor optimizado (comprobado: tests/eval_rfdetr_st2.py)
+_RF_PRED: dict = {}
+# Modo rápido (opcional): RF-DETR solo en la fila de teselas de arriba, donde están los jugadores lejanos que YOLO
+# pierde; abajo los jugadores son grandes y YOLO (mosaico + fotograma entero) ya los ve. Mitad de teselas en 1080p.
+# 7ec8, c438 y 14f4, 27 fotogramas: solo ~1 % de las personas (8/565) aparecían únicamente en la fila de abajo.
+RFDETR_TOP_ONLY = os.environ.get("PIZARRA_RF_FAST", "0") == "1"
+TEAM_GUARD = os.environ.get("PIZARRA_TEAM_GUARD") == "1"   # ver cal_ok: en prueba (2026-12-06), apagado por defecto
+TEAM_GUARD_MIN_ON = 0.6
+
+
+def even_offsets(length: int, tile: int, min_overlap: int = RFDETR_MIN_OVERLAP) -> list[int]:
+    """Teselas repartidas por igual con el solape mínimo: 1920x1080 con 704 px -> 3x2 = 6 teselas (antes 4x2 = 8)."""
+    if length <= tile:
+        return [0]
+    n = int(np.ceil((length - min_overlap) / (tile - min_overlap)))
+    return [int(round(v)) for v in np.linspace(0, length - tile, n)]
+
+
+def _rf_predictor(n: int):
+    """Predictor optimizado de rfdetr (lote fijo de n teselas; grafo CUDA en NVIDIA). None si no se puede."""
+    if n not in _RF_PRED:
+        try:
+            import torch
+            m = _rfdetr()
+            dt = torch.float16 if RFDETR_HALF else torch.float32
+            _RF_PRED[n] = m.inference(compile=True, batch_size=n, dtype=dt)
+        except Exception as e:  # noqa: BLE001
+            print(f"rfdetr optimizado no disponible ({str(e)[:120]}); se usa predict normal", flush=True)
+            _RF_PRED[n] = None
+    return _RF_PRED[n]
+
+
+def _rfdetr():
+    global _RFDETR
+    if _RFDETR is None:
+        from rfdetr import RFDETRMedium
+        _RFDETR = RFDETRMedium(pretrain_weights=str(RFDETR_WEIGHTS), resolution=RFDETR_TILE)
+    return _RFDETR
+
+
+# El mismo RF-DETR convertido a Core ML: en el chip neuronal tarda la mitad que PyTorch en la GPU (que queda para YOLO).
+RFDETR_COREML = MODELS / "rfdetr_st2_704.mlpackage"
+_RF_ML = None
+
+
+def _rf_coreml():
+    """Modelo Core ML de RF-DETR, o None (no es un Mac, no está instalado o no carga)."""
+    global _RF_ML
+    if _RF_ML is None:
+        _RF_ML = False
+        if sys.platform == "darwin" and RFDETR_COREML.exists() and os.environ.get("PIZARRA_RF_COREML", "1") == "1":
+            try:
+                import coremltools as ct
+                m = ct.models.MLModel(str(RFDETR_COREML), compute_units=ct.ComputeUnit.CPU_AND_NE)
+                # primera pasada: si el chip no puede con él, mejor saberlo ahora
+                m.predict({"x": np.zeros((1, 3, RFDETR_TILE, RFDETR_TILE), np.float16)})
+                _RF_ML = m
+            except Exception as e:  # noqa: BLE001
+                print(f"RF-DETR en Core ML no disponible ({str(e)[:120]}); se usa PyTorch", flush=True)
+    return _RF_ML or None
+
+
+def _rf_tesela(m, im: np.ndarray, conf: float) -> np.ndarray:
+    """Personas de una tesela BGR con Core ML: (n, 5) en píxeles de la tesela."""
+    h, w = im.shape[:2]; t = RFDETR_TILE
+    if (h, w) != (t, t):                                   # vídeo más bajo que la tesela: se estira, como hace rfdetr
+        im = cv2.resize(im, (t, t), interpolation=cv2.INTER_LINEAR)
+    x = cv2.dnn.blobFromImage(im, 1 / 255.0, swapRB=True)
+    x -= np.array([.485, .456, .406], np.float32)[None, :, None, None]; x /= np.array([.229, .224, .225], np.float32)[None, :, None, None]
+    o = list(m.predict({"x": x.astype(np.float16)}).values())
+    b, l = (next(v[0] for v in o if v.shape[-1] == k).astype(np.float32) for k in (4, 2))
+    p = 1 / (1 + np.exp(-l[:, 0])); k = p >= conf; b, p = b[k], p[k]
+    return np.c_[(b[:, 0] - b[:, 2] / 2) * w, (b[:, 1] - b[:, 3] / 2) * h, (b[:, 0] + b[:, 2] / 2) * w, (b[:, 1] + b[:, 3] / 2) * h, p]
+
+
+def detect_rfdetr(frame: np.ndarray, conf: float) -> np.ndarray:
+    """Personas con RF-DETR en mosaico de 704 px (20 % de solape) + NMS. Devuelve (n, 5): x1, y1, x2, y2, confianza.
+    SoccerTrack v2 (clips de prueba, 1 de cada 100 fotogramas): recall 99,2 % frente a 94-96 % del detector YOLO."""
+    h, w = frame.shape[:2]; t = RFDETR_TILE
+    rows_y = even_offsets(h, min(t, h))
+    if RFDETR_TOP_ONLY and len(rows_y) > 1:
+        rows_y = rows_y[:1]
+    org = [(x0, y0) for y0 in rows_y for x0 in even_offsets(w, min(t, w))]
+    ml = _rf_coreml()
+    if ml is not None:                                     # dos a la vez: mientras una está en el chip, se prepara la otra
+        rows = [r + [x0, y0, x0, y0, 0] for (x0, y0), r in zip(org, _pool_rf().map(lambda o: _rf_tesela(ml, frame[o[1]:o[1] + t, o[0]:o[0] + t], conf), org)) if len(r)]
+    else:
+        from PIL import Image
+        tiles = [Image.fromarray(cv2.cvtColor(frame[y0:y0 + t, x0:x0 + t], cv2.COLOR_BGR2RGB)) for x0, y0 in org]
+        pred = _rf_predictor(len(tiles)) if min(h, w) >= t else None
+        outs = (pred or _rfdetr()).predict(tiles, threshold=conf)
+        outs = outs if isinstance(outs, list) else [outs]
+        rows = [np.c_[o.xyxy + [x0, y0, x0, y0], o.confidence] for o, (x0, y0) in zip(outs, org) if len(o)]
+    if not rows:
+        return np.zeros((0, 5), np.float32)
+    r = np.concatenate(rows).astype(np.float32)
+    r[:, [0, 2]] = r[:, [0, 2]].clip(0, w); r[:, [1, 3]] = r[:, [1, 3]].clip(0, h)    # el modelo se sale un poco por los bordes
+    r = r[(r[:, 2] - r[:, 0] >= 2) & (r[:, 3] - r[:, 1] >= 2)]
+    if not len(r):
+        return np.zeros((0, 5), np.float32)
+    r = r[sv.box_non_max_suppression(r, iou_threshold=0.5)]
+    # en los bordes de tesela sale medio jugador además del entero: fuera las cajas casi contenidas en otra más segura
+    r = r[np.argsort(-r[:, 4])]; keep = np.ones(len(r), bool)
+    if len(r) > 1:
+        m = ios(r[:, :4], r[:, :4])
+        for i in range(1, len(r)):
+            if (m[i, :i][keep[:i]] > 0.7).any():
+                keep[i] = False
+    return r[keep]
+
+
+def fuse_persons(d: "sv.Detections", rf: np.ndarray) -> "sv.Detections":
+    """Sustituye las personas del detector YOLO por las de RF-DETR. Se conserva el balón de YOLO y, para cada caja de
+    RF-DETR, el papel (portero/árbitro/jugador) de la caja YOLO que más se le solapa (IoU ≥ 0,3); si no hay, jugador."""
+    ball = d[d.class_id == BALL] if len(d) else sv.Detections.empty()
+    ball = sv.Detections(xyxy=ball.xyxy, confidence=ball.confidence, class_id=ball.class_id)   # sin data: se fusiona
+    if not len(rf):
+        return ball
+    cls = np.full(len(rf), PLAYER, int)
+    pers = d[d.class_id != BALL] if len(d) else sv.Detections.empty()
+    ok = np.zeros(len(rf), bool)
+    if len(pers):
+        m = sv.box_iou_batch(rf[:, :4], pers.xyxy); j = m.argmax(1); ok = m.max(1) >= 0.3
+        cls[ok] = pers.class_id[j[ok]]
+    # RF-DETR (una sola clase «persona») marca coches aparcados: cajas más anchas que altas. Un jugador así (en el
+    # suelo) es raro (0,05 % de las cajas de SoccerTrack) y se conserva si el detector de fútbol también lo ve.
+    w, h = rf[:, 2] - rf[:, 0], rf[:, 3] - rf[:, 1]
+    keep = ok | (w <= 1.2 * h)
+    rf, cls = rf[keep], cls[keep]
+    if not len(rf):
+        return ball
+    p = sv.Detections(xyxy=rf[:, :4], confidence=rf[:, 4], class_id=cls)
+    return sv.Detections.merge([ball, p]) if len(ball) else p
+
+
+REID_WEIGHTS = MODELS / "reid_st2.pt"   # tools/entrenar_reid.py (SoccerTrack v2)
+# Ajuste elegido en SoccerTrack v2 (tests/barrido_bytea.py, clips de prueba 118578 y 132877, seguidor crudo):
+# pistas por jugador 9,27 → 7,14 y 5,95 → 5,27, pureza 0,877 → 0,904 y 0,943 → 0,978
+REID_PARAMS = dict(lam=1.0, min_sim=0.4, sim_rescate=0.85, expand=0.0)
+
+
+def resolve_detectors(s: "Settings") -> "Settings":
+    """Concreta persons/reid 'auto' según lo instalado."""
+    from dataclasses import replace
+    persons, reid = s.persons, s.reid
+    if persons == "auto":
+        persons = "yolo"
+        if _rf_coreml() is not None:                       # en un Mac basta el modelo convertido, sin instalar rfdetr
+            persons = "rfdetr"
+        elif RFDETR_WEIGHTS.exists():
+            try:
+                import rfdetr  # noqa: F401
+                persons = "rfdetr"
+            except ImportError:
+                pass
+    if reid == "auto":
+        reid = "on" if REID_WEIGHTS.exists() else "off"
+    return replace(s, persons=persons, reid=reid)
+
+
+def new_tracker(track_fps: int, reid: bool = False):
+    """ByteTrack (o ByteTrack con huella de apariencia si reid): ver analytics/seguidor.py."""
+    if reid:
+        from .seguidor import SeguidorApariencia
+        return SeguidorApariencia(frame_rate=track_fps, minimum_consecutive_frames=3, minimum_matching_threshold=0.9,
+                                  **REID_PARAMS)
+    return _bytetrack(track_fps)
+
+
+def _bytetrack(track_fps: int) -> "sv.ByteTrack":
     """ByteTrack para personas. Emparejar con IoU ≥ 0,1 (por defecto 0,2) y dejar pasar las detecciones de confianza
     baja (0,1-0,3, solo continúan tracks ya existentes: la segunda asociación de BYTE). Con la compensación de cámara,
     en 60 s de Las Palmas C y del trípode bajo: 22 % menos tracks, más detecciones seguidas (53 → 60 % y 77 → 81 %) y
@@ -451,11 +680,60 @@ def kit_hex(bgr: np.ndarray) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def _frames_ahead(video: Path, total: int, stride: int, ahead: int = 8):
+    """Fotogramas 0, stride, 2·stride… leídos en otro hilo (cola de `ahead`): la lectura no espera al análisis y los
+    fotogramas saltados solo se avanzan (grab), sin convertir la imagen."""
+    import queue, threading
+    q: queue.Queue = queue.Queue(maxsize=ahead); END = object()
+
+    def run():
+        cap = cv2.VideoCapture(str(video))
+        try:
+            for f in range(total):
+                if f % stride:
+                    if not cap.grab():
+                        break
+                    continue
+                ok, img = cap.read()
+                if not ok:
+                    break
+                q.put((f, img))
+        finally:
+            cap.release(); q.put(END)
+    threading.Thread(target=run, daemon=True).start()
+    while (item := q.get()) is not END:
+        yield item
+
+
+def _comprobar_encuadre(video: Path, det, s: Settings, det_kw, info) -> None:
+    """Medio minuto para saber si se ve a bastantes jugadores, antes de gastar una hora."""
+    import subprocess
+    from dataclasses import replace
+    from .encuadre import EncuadreCercano, insuficiente, previo
+    solo_yolo = replace(s, persons="yolo")                   # para contar basta, y es el doble de rápido
+
+    def leer(f):                                             # salta al fotograma clave más cercano: no hay que descodificar hasta ahí
+        b = subprocess.run(["ffmpeg", "-v", "error", "-noaccurate_seek", "-ss", f"{f / info.fps:.3f}", "-i", str(video), "-frames:v", "1",
+                            "-f", "rawvideo", "-pix_fmt", "bgr24", "-"], capture_output=True).stdout
+        return np.frombuffer(b, np.uint8).reshape(info.height, info.width, 3).copy() if len(b) == info.width * info.height * 3 else None
+
+    def contar(im):
+        d = detect(det, im, solo_yolo, det_kw)
+        return int(((d.class_id != BALL) & (d.confidence >= 0.3)).sum())   # la misma confianza con que se midió el umbral
+    n, jug = previo(leer, contar, info.total_frames), s.pitch.players
+    print(f"encuadre: {n} personas a la vista, de {2 * jug} jugadores", flush=True)
+    if insuficiente(n, jug):
+        raise EncuadreCercano(round(n))
+
+
 def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """Devuelve (detecciones de personas, balón por frame, metadatos)."""
     info = sv.VideoInfo.from_video_path(str(video))
     det, pitch, det_kw, pitch_kw, backend = load_models(s)
     t_fit = time.time()
+    s = resolve_detectors(s)                              # rfdetr / huella si están instalados
+    if s.comprobar_encuadre:
+        _comprobar_encuadre(video, det, s, det_kw, info)
     team_clf = fit_team_classifier(video, det, s, det_kw)
     fit_seconds = time.time() - t_fit
 
@@ -466,7 +744,12 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
         s = _replace(s, multiscale="on" if ms_info["on"] else "off")
         print(f"varias escalas: {'sí' if ms_info['on'] else 'no'} {ms_info}", flush=True)
     track_fps = max(1, round(info.fps / s.frame_stride))
-    tracker = new_tracker(track_fps)
+    huella = None
+    if s.reid == "on":
+        from .reid_red import Huella
+        huella = Huella(REID_WEIGHTS, device=s.device)
+    print(f"personas: {s.persons} · seguimiento con huella: {s.reid}", flush=True)
+    tracker = new_tracker(track_fps, huella is not None)
     # movimiento de cámara medido con el fondo: compensa el seguimiento y se guarda (camera_flow.npz) para estabilizar
     # la calibración sin volver a leer el vídeo
     from .cmc import CameraMotion, compensate
@@ -475,7 +758,10 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     hom = PitchHomography(s.kp_conf, pitch=s.pitch)
     id_offset, max_id = 0, 0
     team_votes: dict[int, list[int]] = defaultdict(list)
+    other_cols: dict[int, list] = defaultdict(list)       # ídem, detecciones de árbitro/portero
     track_cols: dict[int, list] = defaultdict(list)       # color del torso por track (teamcolor.refine, issue #3)
+    cal_n: dict[int, int] = defaultdict(int)              # fotogramas con calibración de cada track …
+    off_n: dict[int, int] = defaultdict(int)              # … y cuántos de ellos con los pies fuera del campo
     track_v: dict[int, list] = defaultdict(list)
     track_kit: dict[int, list] = defaultdict(list)        # color dominante (BGR) para mostrar la equipación
     from .teamcolor import torso_lab as _torso_lab
@@ -487,28 +773,36 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     kit_bgr: dict[int, list[np.ndarray]] = defaultdict(list)  # color medio de la camiseta por cluster
     total = info.total_frames if s.max_frames is None else min(info.total_frames, s.max_frames)
     t0 = time.time()
-    gen = sv.get_video_frames_generator(str(video))
-    for f, frame in enumerate(tqdm(gen, total=total, desc="procesando")):
-        if f >= total:
-            break
-        if f % s.frame_stride:
-            continue
+    uniones = sorted(s.cortes)
+    directo = None
+    if s.live:
+        from .directo import Directo
+        directo = Directo(s.live, info.fps, total, s.person_conf)
+    for f, frame in tqdm(_frames_ahead(video, total, s.frame_stride), total=(total + s.frame_stride - 1) // s.frame_stride,
+                         desc="procesando"):
 
         # Corte de cámara
         hist = frame_hist(frame)
-        if prev_hist is not None and cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL) < s.cut_threshold:
+        union = bool(uniones) and f >= uniones[0]
+        if union:
+            uniones.pop(0)
+        if prev_hist is not None and (union or cv2.compareHist(prev_hist, hist, cv2.HISTCMP_CORREL) < s.cut_threshold):
             cuts.append(f)
             segment += 1
             id_offset = max_id
-            tracker = new_tracker(track_fps)
+            tracker = new_tracker(track_fps, huella is not None)
             hom.reset()
         prev_hist = hist
 
         # Campo (cada pitch_every fotogramas; en los demás se mantiene la última homografía suavizada)
-        if (f // s.frame_stride) % s.pitch_every == 0 or hom.raw is None:
-            kp = sv.KeyPoints.from_ultralytics(pitch(frame, verbose=False, **pitch_kw)[0])
-        else:
-            kp = None
+        # el modelo del campo también en otro hilo: se solapa con la detección y se recoge al final
+        pitch_job = (_pool().submit(lambda fr: sv.KeyPoints.from_ultralytics(pitch(fr, verbose=False, **pitch_kw)[0]), frame)
+                     if (f // s.frame_stride) % s.pitch_every == 0 or hom.raw is None else None)
+        flow_job = _pool().submit(cam_motion.flow, frame) if cam_motion is not None else None
+        d = detect(det, frame, s, det_kw)
+        if directo is not None:
+            directo(f, frame, d)
+        kp = pitch_job.result() if pitch_job is not None else None
         H = None
         if kp is None:
             H = hom.H
@@ -521,8 +815,7 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
         if hom.raw is not None:
             hom_rows.append(dict(frame=f, segment=segment, **{f"h{i}": v for i, v in enumerate(hom.raw.flatten())}))
 
-        # Detección (en mosaico si la imagen es mucho mayor que la entrada del detector: vídeo panorámico, 4K)
-        d = detect(det, frame, s, det_kw)
+        # (detección, movimiento de cámara y campo lanzados arriba, en paralelo)
 
         balls = d[d.class_id == BALL]
         if len(balls):
@@ -535,13 +828,17 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
         # personas: las de confianza baja solo sirven para continuar tracks (ByteTrack no abre tracks con ellas)
         people = d[(d.class_id != BALL) & (d.confidence >= TRACK_LOW_CONF)]
         if cam_motion is not None:
-            Mc, good_c, ni_c = cam_motion.update(frame, people.xyxy[people.confidence >= s.person_conf])
+            Mc, good_c, ni_c, gray_c = flow_job.result()
+            cam_motion.commit(gray_c, people.xyxy[people.confidence >= s.person_conf])
             if cuts and cuts[-1] == f:                     # corte de plano: no hay movimiento que llevar
                 Mc, good_c = np.eye(3), False
             flow_rows.append((f, Mc, good_c, ni_c))
             if good_c:
                 compensate(tracker, Mc)
-        people = tracker.update_with_detections(people)
+        if huella is not None:
+            people = tracker.update_with_detections(people, huella(frame, people.xyxy, people.confidence))
+        else:
+            people = tracker.update_with_detections(people)
         if len(people) == 0:
             continue
         ids = people.tracker_id + id_offset
@@ -558,9 +855,20 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
             on = ((feet_m[:, 0] > -m) & (feet_m[:, 0] < s.pitch.length + m) &
                   (feet_m[:, 1] > -m) & (feet_m[:, 1] < s.pitch.width + m))
 
-        # Votos de equipo solo para tracks que aún no tienen suficientes
+        # Protección (PIZARRA_TEAM_GUARD=1): si la mayoría de los detectados caen «fuera», la calibración de ese
+        # fotograma está mal (c438, campo amarillo pintado dentro): no se usa para filtrar equipos ni público
+        cal_ok = H is not None and not (TEAM_GUARD and len(on) >= 6 and on.mean() < TEAM_GUARD_MIN_ON)
+        if cal_ok:
+            for i, tid in enumerate(ids):
+                cal_n[tid] += 1
+                off_n[tid] += int(not on[i])
+        on_vote = on if (cal_ok or not TEAM_GUARD) else np.ones(len(people), bool)
+
+        # Votos de equipo solo para tracks que aún no tienen suficientes, y solo con los pies dentro del campo
+        # (el público y los suplentes que detecta RF-DETR contaminaban los equipos; el filtro por color del césped
+        # falló con calvas de tierra y hierba seca, así que se usa la calibración cuando existe).
         need = [i for i, (tid, c, cf) in enumerate(zip(ids, people.class_id, people.confidence))
-                if c == PLAYER and cf >= s.person_conf and len(team_votes[tid]) < s.team_votes]
+                if c == PLAYER and cf >= s.person_conf and on_vote[i] and len(team_votes[tid]) < s.team_votes]
         if need and team_clf is not None:
             crops = crops_of(frame, people.xyxy[need])
             preds = team_clf.predict(crops)
@@ -578,6 +886,14 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                     if tl is not None:
                         track_cols[ids[i]].append(tl)
 
+        # color también de los vistos como árbitro/portero (comprobación de árbitros, analytics/arbitros.py)
+        other = [i for i, (tid, c, cf) in enumerate(zip(ids, people.class_id, people.confidence))
+                 if c != PLAYER and cf >= s.person_conf and len(other_cols[tid]) < s.team_votes]
+        for i, c in zip(other, crops_of(frame, people.xyxy[other]) if other else []):
+            tl = _torso_lab(c[int(c.shape[0] * 0.15):int(c.shape[0] * 0.5)]) if c.size else None
+            if tl is not None:
+                other_cols[ids[i]].append(tl)
+
         for i in range(len(people)):
             x1, y1, x2, y2 = people.xyxy[i]
             rows.append(dict(
@@ -593,10 +909,21 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     votes = {tid: Counter(v).most_common(1)[0][0] for tid, v in team_votes.items() if v}
     # comprobación con el color del torso: petos, focos, árbitro sin clase propia (issue #3)
     from .teamcolor import refine as _refine_teams
-    votes, team_check = _refine_teams(votes, track_cols)
+    # público y suplentes: tracks que, cuando hay calibración, están casi siempre fuera del campo. Sin esto, en los
+    # fotogramas sin calibrar se cuelan y el color agrupa «ropa oscura de la grada» como un equipo (7ec8).
+    outside = {t for t in track_cols if cal_n[t] >= 5 and off_n[t] / cal_n[t] > 0.5}
+    votes = {t: v for t, v in votes.items() if t not in outside}
+    votes, team_check = _refine_teams(votes, {t: c for t, c in track_cols.items() if t not in outside})
+    team_check["outside_tracks"] = len(outside)
     for tid, t in votes.items():
         kit_v[t].extend(track_v.get(tid, []))
-        kit_bgr[t].extend(track_kit.get(tid, []))
+        # color de la camiseta: mediana Lab del torso (teamcolor.torso_lab), mejor que dominant_color, que con camisetas
+        # amarillas a la sombra elegía el grupo de sombra y daba gris (7ec8); dominant_color queda de respaldo
+        if track_cols.get(tid):
+            kit_bgr[t].extend(cv2.cvtColor(np.uint8([[np.clip(l, 0, 255)]]), cv2.COLOR_LAB2BGR)[0, 0].astype(float)
+                              for l in track_cols[tid])
+        else:
+            kit_bgr[t].extend(track_kit.get(tid, []))
     # Equipo 0 ("A") = equipación más clara, para que el nombre no dependa del azar de KMeans
     swapped = bool(kit_v[0] and kit_v[1] and np.mean(kit_v[0]) < np.mean(kit_v[1]))
     if swapped:
@@ -624,6 +951,14 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                 kit_colors=kit_colors, kit_colors_v=KIT_COLORS_V,
                 kit_brightness=dict(zip("AB", sorted((round(float(np.mean(v)), 1) for v in kit_v.values() if v), reverse=True))))
     meta["team_check"] = team_check
+    from .teamcolor import descriptor as _desc
+    _lab = {}
+    for tid in set(track_cols) | set(other_cols):
+        v = _desc(track_cols.get(tid, []) + other_cols.get(tid, []))
+        if v is not None:
+            _lab[str(int(tid))] = [round(float(x), 2) for x in v]
+    meta["track_lab"] = _lab
+    meta["persons"], meta["reid"] = s.persons, s.reid
     meta["multiscale"] = ms_info if ms_info is not None else dict(on=s.multiscale == "on")
     if flow_rows:                                         # lo guarda analyze.py (camera_flow.npz) y lo quita de meta
         meta["cmc"] = True

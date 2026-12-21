@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Reproductor de tracking de fútbol</title>
+<style>
+  body{margin:0;background:#111;color:#ddd;font-family:sans-serif;overflow:hidden}
+  #ui{position:absolute;top:0;left:0;right:0;height:120px;background:#222;display:flex;flex-wrap:wrap;align-items:center;padding:5px;gap:8px;z-index:10}
+  #ui > *{margin:0}
+  #canvas{position:absolute;top:120px;left:0;width:calc(100% - 290px);height:calc(100% - 120px);background:#004400}
+  button,select,input{background:#333;color:#ddd;border:none;padding:4px 8px;cursor:pointer}
+  button:hover,select:hover,input:hover{background:#444}
+  #stats{position:absolute;right:0;top:120px;bottom:0;width:280px;background:#222;padding:5px;overflow:auto}
+  #stats h3{margin:5px 0}
+  table{width:100%;border-collapse:collapse;font-size:0.9em}
+  th,td{border:1px solid #444;padding:2px 4px;text-align:center}
+  th{background:#333}
+  .hidden{display:none}
+  .collapsible{cursor:pointer}
+  .collapsed + .content{display:none}
+  .selected{stroke:#fff;stroke-width:3}
+</style>
+</head>
+<body>
+<div id="ui">
+  <input type="file" id="fileInput" accept=".json,.gz" multiple>
+  <select id="fileSelect"></select>
+  <button id="playPause">▶</button>
+  <label>Vel.: <input type="range" id="speed" min="0.25" max="8" step="0.25" value="1"></label>
+  <label>Tiempo: <input type="range" id="timeline" min="0" max="100" step="0.01" value="0"></label>
+  <label>Rastro (s): <input type="range" id="trail" min="0" max="10" step="0.5" value="3"></label>
+  <button id="hullToggle">Hull OFF</button>
+  <button id="heatToggle">Heat OFF</button>
+  <div id="info"></div>
+</div>
+<canvas id="canvas"></canvas>
+<div id="stats" class="hidden">
+  <h3>Escenario</h3>
+  <pre id="scenario"></pre>
+  <h3>Marcador</h3>
+  <div id="score"></div>
+  <h3>Distancia total (m)</h3>
+  <table id="distTable"><thead><tr><th>Jugador</th><th>Dist.</th></tr></thead></table>
+  <h3>Posesión</h3>
+  <div id="possession"></div>
+  <h3>Vel. media últimos 5 s (m/s)</h3>
+  <div id="avgSpeed"></div>
+</div>
+<script>
+/* ---------- UTILIDADES ---------- */
+const dist = (a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function convexHull(points){
+  if(points.length<3)return points.slice();
+  points.sort((a,b)=>a.x===b.x? a.y-b.y : a.x-b.x);
+  const cross=(o,a,b)=> (a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+  const lower=[];
+  for(const p of points){
+    while(lower.length>=2 && cross(lower[lower.length-2],lower[lower.length-1],p)<=0) lower.pop();
+    lower.push(p);
+  }
+  const upper=[];
+  for(let i=points.length-1;i>=0;--i){
+    const p=points[i];
+    while(upper.length>=2 && cross(upper[upper.length-2],upper[upper.length-1],p)<=0) upper.pop();
+    upper.push(p);
+  }
+  upper.pop(); lower.pop();
+  return lower.concat(upper);
+}
+function formatJSON(o){
+  const s=JSON.stringify(o,null,2);
+  const el=document.createElement('pre');
+  el.textContent=s;
+  return el;
+}
+
+/* ---------- ESTADO GLOBAL ---------- */
+let datasets=[];            // {name, data}
+let curDataset=null;       // reference to selected dataset
+let play=false;
+let playbackRate=1;
+let curTime=0;
+let lastRender=0;
+let trailSec=3;
+let showHull=false;
+let showHeat=false;
+let selectedPlayer=null;
+let distances={};          // id -> total distance
+let possession={team0:0,team1:0,total:0};
+
+/* ---------- ELEMENTOS ---------- */
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+const fileInput=document.getElementById('fileInput');
+const fileSelect=document.getElementById('fileSelect');
+const playBtn=document.getElementById('playPause');
+const speedCtrl=document.getElementById('speed');
+const timeline=document.getElementById('timeline');
+const trailCtrl=document.getElementById('trail');
+const hullBtn=document.getElementById('hullToggle');
+const heatBtn=document.getElementById('heatToggle');
+const info=document.getElementById('info');
+const stats=document.getElementById('stats');
+const scenarioEl=document.getElementById('scenario');
+const scoreEl=document.getElementById('score');
+const distTable=document.getElementById('distTable');
+const possessionEl=document.getElementById('possession');
+const avgSpeedEl=document.getElementById('avgSpeed');
+
+/* ---------- CARGA DE ARCHIVOS ---------- */
+fileInput.addEventListener('change', async e=>{
+  const files=e.target.files;
+  for(const f of files){
+    const name=f.name;
+    const isGz=name.endsWith('.gz');
+    let txt;
+    if(isGz){
+      const ds=new DecompressionStream('gzip');
+      const stream=f.stream().pipeThrough(ds);
+      txt=await new Response(stream).text();
+    }else{
+      txt=await f.text();
+    }
+    try{
+      const data=JSON.parse(txt);
+      datasets.push({name, data});
+      const opt=document.createElement('option');
+      opt.value=datasets.length-1;
+      opt.textContent=name;
+      fileSelect.appendChild(opt);
+    }catch(err){console.error('Error parsing',name,err);}
+  }
+  if(!curDataset && datasets.length) selectDataset(0);
+});
+fileSelect.addEventListener('change',()=>selectDataset(parseInt(fileSelect.value)));
+function selectDataset(idx){
+  curDataset=datasets[idx];
+  resetPlayback();
+  renderScenario();
+  renderStats();
+}
+function resetPlayback(){
+  play=false;playBtn.textContent='▶';
+  curTime=0;timeline.value=0;
+  distances={};possession={team0:0,team1:0,total:0};
+}
+
+/* ---------- CONTROLES ---------- */
+playBtn.onclick=()=>{play=!play;playBtn.textContent=play?'❚❚':'▶'};
+speedCtrl.oninput=e=>{playbackRate=parseFloat(e.target.value);};
+timeline.oninput=e=>{curTime=parseFloat(e.target.value);};
+trailCtrl.oninput=e=>{trailSec=parseFloat(e.target.value);};
+hullBtn.onclick=()=>{showHull=!showHull;hullBtn.textContent=`Hull ${showHull?'ON':'OFF'}`;};
+heatBtn.onclick=()=>{showHeat=!showHeat;heatBtn.textContent=`Heat ${showHeat?'ON':'OFF'}`;};
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'){e.preventDefault();playBtn.click();}
+  else if(e.key===','){step(-1);}
+  else if(e.key==='.'){step(1);}
+});
+function step(dir){
+  const frames=curDataset.data.frames;
+  let i=frames.findIndex(f=>f.t>=curTime);
+  i=Math.max(0,i);
+  i+=dir;
+  i=Math.min(frames.length-1,i);
+  curTime=frames[i].t;
+  timeline.value=curTime;
+}
+
+/* ---------- RENDER ---------- */
+function resize(){const r=canvas.getBoundingClientRect();canvas.width=Math.max(200,Math.floor(r.width));canvas.height=Math.max(200,Math.floor(r.height));}
+window.addEventListener('resize',resize);
+resize();
+
+function renderLoop(ts){
+  if(play && curDataset){
+    const dt=(ts-lastRender)/1000*playbackRate;
+    curTime+=dt;
+    const maxT=curDataset.data.frames[curDataset.data.frames.length-1].t;
+    if(curTime>maxT){curTime=maxT;play=false;playBtn.textContent='▶';}
+    timeline.max=maxT;
+    timeline.value=curTime;
+  }
+  drawScene();
+  lastRender=ts;
+  requestAnimationFrame(renderLoop);
+}
+requestAnimationFrame(renderLoop);
+
+/* ---------- DIBUJO ---------- */
+function drawScene(){
+  if(!curDataset)return;
+  const {campo,frames}=curDataset.data;
+  const w=canvas.width,h=canvas.height;
+  ctx.clearRect(0,0,w,h);
+  // escala: campo centre (0,0) -> canvas centre
+  const scale=Math.min(w/campo.largo, h/campo.ancho)*0.9;
+  const ox=w/2, oy=h/2;
+  ctx.save();
+  ctx.translate(ox,oy);
+  ctx.scale(scale,-scale); // y up
+  // --- campo ---
+  drawPitch(campo);
+  // --- datos ---
+  const currentIdx=frames.findIndex(f=>f.t>curTime);
+  const curIdx=Math.max(0,currentIdx-1);
+  const frame=frames[curIdx];
+  const prevFrame=frames[curIdx-1]||frame;
+  // compute trails
+  const trailStart=curTime-trailSec;
+  const trailFrames=frames.filter(f=>f.t>=trailStart && f.t<=curTime);
+  const posMap={}; // id -> array of positions
+  for(const f of trailFrames){
+    for(const ag of f.agentes){
+      if(!posMap[ag.id])posMap[ag.id]=[];
+      posMap[ag.id].push({x:ag.x,y:ag.y,t:f.t});
+    }
+  }
+  // --- hulls ---
+  if(showHull)drawHulls(frame);
+  // --- trails ---
+  for(const id in posMap){
+    const pts=posMap[id];
+    ctx.beginPath();
+    for(let i=0;i<pts.length;i++){
+      const p=pts[i];
+      ctx.lineTo(p.x,p.y);
+    }
+    ctx.strokeStyle='rgba(255,255,0,0.6)';
+    ctx.lineWidth=0.1;
+    ctx.stroke();
+  }
+  // --- jugadores ---
+  for(const ag of frame.agentes){
+    const team=ag.equipo;
+    const isGK=ag.portero;
+    const color=team===0? (isGK?'#55a':'#00a') : (isGK?'#a55':'#a00');
+    ctx.beginPath();
+    ctx.arc(ag.x,ag.y,0.7,0,2*Math.PI);
+    ctx.fillStyle=color;
+    ctx.fill();
+    if(!ag.visible){
+      ctx.strokeStyle='#fff';
+      ctx.lineWidth=0.1;
+      ctx.stroke();
+    }
+    ctx.fillStyle='#fff';
+    ctx.font='0.6px Arial';
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.fillText(ag.id.split('-')[1],ag.x,ag.y);
+    // highlight possessor
+    if(frame.poseedor===ag.id){
+      ctx.beginPath();
+      ctx.arc(ag.x,ag.y,1,0,2*Math.PI);
+      ctx.strokeStyle='#ff0';
+      ctx.lineWidth=0.15;
+      ctx.stroke();
+    }
+    // heat colouring
+    if(showHeat && prevFrame){
+      const prev=prevFrame.agentes.find(a=>a.id===ag.id);
+      if(prev){
+        const spd=dist(prev,ag)/(frame.t-prev.t);
+        const hue=Math.min(240,Math.max(0,240-(spd/7)*240));
+        ctx.beginPath();ctx.arc(ag.x,ag.y,0.7,0,2*Math.PI);
+        ctx.fillStyle=`hsl(${hue},100%,50%)`;
+        ctx.fill();
+      }
+    }
+    // selection
+    if(selectedPlayer===ag.id){
+      ctx.beginPath();ctx.arc(ag.x,ag.y,1.2,0,2*Math.PI);
+      ctx.strokeStyle='#fff';
+      ctx.lineWidth=0.2;
+      ctx.stroke();
+    }
+  }
+  // --- balón ---
+  const b=frame.balon;
+  if(b.visible){
+    const sz=0.22+0.05*b.z;
+    ctx.beginPath();
+    ctx.arc(b.x,b.y,sz,0,2*Math.PI);
+    ctx.fillStyle='#fff';
+    ctx.fill();
+    if(frame.poseedor){
+      ctx.beginPath();ctx.arc(b.x,b.y,sz+0.1,0,2*Math.PI);
+      ctx.strokeStyle='#ff0';
+      ctx.lineWidth=0.07;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  // info panel
+  info.textContent=`t=${curTime.toFixed(2)}s  estado=${frame.estado}`;
+}
+
+/* ---------- DIBUJO DE PITCH ---------- */
+function drawPitch(c){
+  const l=c.largo, a=c.ancho;
+  ctx.fillStyle='#006600';
+  ctx.fillRect(-l/2,-a/2,l,a);
+  ctx.strokeStyle='#fff';
+  ctx.lineWidth=0.12;
+  // limites
+  ctx.strokeRect(-l/2,-a/2,l,a);
+  // medio
+  ctx.beginPath();ctx.moveTo(0,-a/2);ctx.lineTo(0,a/2);ctx.stroke();
+  // circulo central
+  ctx.beginPath();ctx.arc(0,0,c.perfil==='f11'?9.15:6,0,2*Math.PI);ctx.stroke();
+  // penalty y area
+  const box=c.perfil==='f11'?{pen:16.5,penW:40.32,goal:5.5,goalW:18.32,cirR:9.15,spot:11}
+                                 :{pen:12,penW:26,goal:5,goalW:12,cirR:6,spot:9};
+  const side=(x)=>x>0?l/2:-l/2;
+  for(const sideX of [side(l/2),side(-l/2)]){
+    const dir=Math.sign(sideX);
+    // penalty area
+    ctx.strokeRect(sideX-dir*box.pen,-box.penW/2,box.pen,box.penW);
+    // goal area
+    ctx.strokeRect(sideX-dir*box.goal,-box.goalW/2,box.goal,box.goalW);
+    // spot
+    ctx.beginPath();ctx.arc(sideX-dir*box.spot,0,0.2,0,2*Math.PI);ctx.fillStyle='#fff';ctx.fill();
+    // arc
+    ctx.beginPath();
+    ctx.arc(sideX-dir*box.spot,0,box.cirR,Math.PI/2+Math.asin(box.penW/(2*box.cirR)),Math.PI*1.5-Math.asin(box.penW/(2*box.cirR)));
+    ctx.stroke();
+  }
+}
+
+/* ---------- HULLS ---------- */
+function drawHulls(frame){
+  const teams=[[],[]];
+  for(const ag of frame.agentes){
+    if(ag.portero)continue;
+    teams[ag.equipo].push({x:ag.x,y:ag.y});
+  }
+  const colors=['rgba(0,0,255,0.3)','rgba(255,0,0,0.3)'];
+  for(let t=0;t<2;t++){
+    if(teams[t].length<3)continue;
+    const hull=convexHull(teams[t]);
+    ctx.beginPath();
+    hull.forEach((p,i)=>ctx[i===0?'moveTo':'lineTo'](p.x,p.y));
+    ctx.closePath();
+    ctx.fillStyle=colors[t];
+    ctx.fill();
+    // centroid
+    const cx=hull.reduce((s,p)=>s+p.x,0)/hull.length;
+    const cy=hull.reduce((s,p)=>s+p.y,0)/hull.length;
+    ctx.beginPath();ctx.arc(cx,cy,0.5,0,2*Math.PI);
+    ctx.fillStyle=colors[t];
+    ctx.fill();
+  }
+}
+
+/* ---------- ESCENARIO ---------- */
+function renderScenario(){
+  if(!curDataset)return;
+  const esc=curDataset.data.escenario||{};
+  scenarioEl.innerHTML='';
+  const pre=document.createElement('pre');
+  pre.textContent=JSON.stringify(esc,null,2);
+  scenarioEl.appendChild(pre);
+}
+
+/* ---------- ESTADÍSTICAS ---------- */
+function renderStats(){
+  if(!curDataset)return;
+  stats.classList.remove('hidden');
+  const d=curDataset.data;
+  // marcador
+  scoreEl.textContent=`${d.marcador[0]} - ${d.marcador[1]}`;
+  // distancia total (computed on the fly)
+  computeDistances();
+  const tbody=distTable.tBodies[0]||distTable.createTBody();
+  tbody.innerHTML='';
+  const ids=Object.keys(distances).sort();
+  for(const id of ids){
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${id}</td><td>${distances[id].toFixed(2)}</td>`;
+    tbody.appendChild(tr);
+  }
+  // posesión
+  computePossession();
+  const total=possession.total||1;
+  possessionEl.textContent=`Equipo 0: ${(possession.team0/total*100).toFixed(1)}%  -  Equipo 1: ${(possession.team1/total*100).toFixed(1)}%`;
+  // velocidad media últimos 5 s
+  computeAvgSpeed();
+}
+function computeDistances(){
+  distances={};
+  const frames=curDataset.data.frames;
+  const lastPos={};
+  for(const f of frames){
+    for(const ag of f.agentes){
+      if(!distances[ag.id])distances[ag.id]=0;
+      const prev=lastPos[ag.id];
+      if(prev)distances[ag.id]+=dist(prev,ag);
+      lastPos[ag.id]={x:ag.x,y:ag.y};
+    }
+  }
+}
+function computePossession(){
+  const frames=curDataset.data.frames;
+  possession={team0:0,team1:0,total:0};
+  for(let i=1;i<frames.length;i++){
+    const dt=frames[i].t-frames[i-1].t;
+    const p=frames[i].poseedor;
+    if(p){
+      const team=frames[i].agentes.find(a=>a.id===p).equipo;
+      possession[`team${team}`]+=dt;
+      possession.total+=dt;
+    }
+  }
+}
+function computeAvgSpeed(){
+  const now=curTime;
+  const start=now-5;
+  if(start<0){avgSpeedEl.textContent='-';return;}
+  const frames=curDataset.data.frames.filter(f=>f.t>=start && f.t<=now);
+  const sum={0:0,1:0}, cnt={0:0,1:0};
+  const prevPos={};
+  for(const f of frames){
+    for(const ag of f.agentes){
+      if(ag.portero)continue;
+      const key=ag.id;
+      const prev=prevPos[key];
+      if(prev){
+        const spd=dist(prev,ag)/(f.t-prev.t);
+        sum[ag.equipo]+=spd;
+        cnt[ag.equipo]++;
+      }
+      prevPos[key]={x:ag.x,y:ag.y,t:f.t};
+    }
+  }
+  const avg0=cnt[0]?sum[0]/cnt[0]:0;
+  const avg1=cnt[1]?sum[1]/cnt[1]:0;
+  avgSpeedEl.textContent=`Equipo 0: ${avg0.toFixed(2)} m/s – Equipo 1: ${avg1.toFixed(2)} m/s`;
+}
+
+/* ---------- SELECCIÓN DE JUGADOR ---------- */
+canvas.addEventListener('click',e=>{
+  if(!curDataset)return;
+  const rect=canvas.getBoundingClientRect();
+  const x=(e.clientX-rect.left)-canvas.width/2;
+  const y=(e.clientY-rect.top)-canvas.height/2;
+  const scale=Math.min(canvas.width/curDataset.data.campo.largo, canvas.height/curDataset.data.campo.ancho)*0.9;
+  const cx=x/scale;
+  const cy=-y/scale;
+  const frameIdx=curDataset.data.frames.findIndex(f=>f.t>curTime);
+  const frame=curDataset.data.frames[Math.max(0,frameIdx-1)];
+  let best=null, bestDist=Infinity;
+  for(const ag of frame.agentes){
+    const d=Math.hypot(ag.x-cx,ag.y-cy);
+    if(d<1 && d<bestDist){
+      best=ag.id;bestDist=d;
+    }
+  }
+  selectedPlayer=best;
+});
+
+/* ---------- MOUSEOVER ESTADÍSTICAS ---------- */
+canvas.addEventListener('mousemove',e=>{
+  if(!selectedPlayer||!curDataset)return;
+  const frames=curDataset.data.frames;
+  // distance covered by selected player up to now
+  let dist=0;
+  let last=null;
+  for(const f of frames){
+    if(f.t>curTime)break;
+    const ag=f.agentes.find(a=>a.id===selectedPlayer);
+    if(!ag)continue;
+    if(last)dist+=Math.hypot(ag.x-last.x,ag.y-last.y);
+    last={x:ag.x,y:ag.y};
+  }
+  // instantaneous speed
+  const idx=frames.findIndex(f=>f.t>curTime);
+  const cur=frames[Math.max(0,idx-1)];
+  const prev=frames[Math.max(0,idx-2)];
+  let spd=0;
+  if(prev && cur){
+    const a=cur.agentes.find(a=>a.id===selectedPlayer);
+    const b=prev.agentes.find(a=>a.id===selectedPlayer);
+    if(a&&b)spd=dist(a,b)/(cur.t-prev.t);
+  }
+  info.textContent=`Jugador ${selectedPlayer} – Dist: ${dist.toFixed(2)} m – Vel: ${spd.toFixed(2)} m/s`;
+});
+</script>
+</body>
+</html>
