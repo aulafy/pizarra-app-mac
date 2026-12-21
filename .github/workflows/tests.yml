@@ -1,0 +1,38 @@
+name: Tests
+# Runs the test suite on every pull request and on main, on GitHub's macOS machines.
+# It uses no secrets and has read-only access, so it is safe for pull requests from forks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: requirements.txt
+      - name: Install
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv/bin/python -r requirements.txt
+      - name: Run tests
+        run: |
+          fail=0
+          for t in tests/test_*.py; do
+            if .venv/bin/python "$t" > log.txt 2>&1; then
+              echo "ok    $t"
+            else
+              echo "FAIL  $t"; tail -n 30 log.txt; fail=1
+            fi
+          done
+          exit $fail
