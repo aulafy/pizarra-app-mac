@@ -25,6 +25,8 @@ jobs:
         run: |
           uv venv --python 3.12 .venv
           uv pip install --python .venv/bin/python -r requirements.txt
+          # roboflow/sports, the same pinned commit as SETUP.md (not on PyPI)
+          uv pip install --python .venv/bin/python --no-deps https://github.com/roboflow/sports/archive/42c80c06b6b65a7f89455b89fe31cdf4c38ba227.zip
       - name: Run tests
         run: |
           fail=0
