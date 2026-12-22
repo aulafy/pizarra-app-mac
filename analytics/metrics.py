@@ -668,6 +668,12 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     from .profile import from_meta
     pitch = from_meta(meta)                              # medidas, formato y categoría del partido
     partes.poner(meta)
+    if len(ball_raw):                                    # el balón de repuesto, el punto de penalti… (analytics/balon_quieto.py)
+        from .balon_quieto import fondo, sobran
+        _q = sobran(ball_raw, fondo(meta), fps, float(max(meta.get("width") or 1920, meta.get("height") or 0)),
+                    bool(meta.get("ball_chosen")))
+        meta["ball_still_pct"] = round(100 * float(_q.mean()), 1)
+        ball_raw = ball_raw[~_q].reset_index(drop=True)
     Hs: dict[int, np.ndarray] = {}
     flow = None
     recta = Hs_exactas = None                            # lente curva (analytics/marcas.py): píxeles rectos y sus homografías
