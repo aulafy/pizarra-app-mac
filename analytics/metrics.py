@@ -244,12 +244,24 @@ def _fill_pairs(coords: pd.DataFrame, limit: int) -> pd.DataFrame:
     return pd.DataFrame(values, index=coords.index, columns=coords.columns)
 
 
-def smooth_track(df: pd.DataFrame, fps: float) -> pd.DataFrame:
-    """Rellena huecos cortos, suaviza x/y y calcula velocidad (km/h)."""
+def _missed(observed: np.ndarray, stride: int) -> np.ndarray:
+    """Fotogramas donde falta de verdad la observación. Con `stride`=2 se analiza uno de cada dos: el de en medio, entre
+    dos vistos seguidos, no es un hueco. Contarlo como estimado dejaba a cero velocidad, distancia y posesión."""
+    miss = ~observed
+    if stride > 1:
+        seen = np.flatnonzero(observed)
+        for a, b in zip(seen[:-1], seen[1:]):
+            if 1 < b - a <= stride:
+                miss[a + 1:b] = False
+    return miss
+
+
+def smooth_track(df: pd.DataFrame, fps: float, stride: int = 1) -> pd.DataFrame:
+    """Rellena huecos cortos, suaviza x/y y calcula velocidad (km/h). `stride`: se analizó 1 de cada N fotogramas."""
     df = df.sort_values("frame")
     full = pd.DataFrame({"frame": np.arange(df["frame"].min(), df["frame"].max() + 1)})
     df = full.merge(df[["frame", "x", "y"]], on="frame", how="left")
-    df["estimated"] = ~np.isfinite(df[["x", "y"]]).all(axis=1)
+    df["estimated"] = _missed(np.isfinite(df[["x", "y"]].to_numpy(float)).all(axis=1), stride)
     df[["x", "y"]] = _fill_pairs(df[["x", "y"]], MAX_GAP_FRAMES)
     df = df.dropna(subset=["x", "y"])
     if df.empty:
@@ -672,6 +684,21 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
             meta["calibration_gate"] = gate_info
             for df in (dets, ball_raw):
                 df.loc[~df["frame"].isin(valid), ["x", "y"]] = np.nan
+    elif homs is not None and len(homs) and "source" in homs and (homs["source"] == "marcas").all():
+        # analytics/marcas.py: ya resuelta con el movimiento y las líneas, y con hueco donde no se confirma. Suavizarla o
+        # volver a filtrarla con la nota de líneas sueltas solo la empeora.
+        Hs = {int(r[0]): np.array(r[1:], float).reshape(3, 3)
+              for r in homs[["frame"] + [f"h{i}" for i in range(9)]].to_numpy()}
+        meta["calibration_smoothing"] = "marcas"
+        if meta.get("camera_flow"):
+            from .stabilize import load as _load_flow
+            flow = _load_flow(Path(meta["camera_flow"]))
+        n_fr = max(1, int(meta.get("frames", len(Hs))))
+        meta["calibration_gate"] = dict(checked=(meta.get("calibration") or {}).get("keyframes") or 0, source="marcas",
+                                        valid_share=round(len(Hs) / n_fr, 3))
+        for k in ("calibration_smoothing_scores", "calibration_anchors", "calibration_anchor_position", "camera_position",
+                  "orientation_fixed"):
+            meta.pop(k, None)
     elif homs is not None and len(homs):
         homs, n_flip = canonical_orientation(homs, meta, pitch)
         if n_flip:
@@ -753,6 +780,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
                 Hs = {f: H for f, H in Hs.items() if keep[f]}
                 binfo = dict(binfo, main_camera=[round(float(v), 1) for v in C0], other_camera_share=round(float(other), 3))
             meta["broadcast"] = dict(binfo, cuts_per_min=round(cuts / minutes, 2))
+    if not meta.get("fixed_camera") and homs is not None and len(homs):
         dets = reproject(dets, Hs, "foot_x_px", "foot_y_px")
         ball_raw = reproject(ball_raw, Hs, "x_px", "y_px")
         # los jugadores delatan calibraciones que encajan con las líneas pero están mal (issue #4): fuera esos fotogramas
@@ -791,6 +819,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     sruns = {}
     for f in sorted(steady):
         sruns[f] = sruns.get(f - 1, len(sruns))
+    stride = max(1, int(meta.get("frame_stride") or 1))
     parts = []
     for tid, d in dets[dets["track_id"].isin(info.index)].groupby("track_id"):
         if d["x"].notna().sum() < MIN_TRACK_FRAMES:
@@ -798,7 +827,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
         d = d[d["frame"].isin(valid_frames)].copy()
         d["_calib_run"] = d["frame"].map(runs)
         for _, section in d.groupby("_calib_run"):
-            s = smooth_track(section, fps)
+            s = smooth_track(section, fps, stride)
             if slipping and s["frame"].isin(slipping).any():
                 # velocidad recalculada por tramos firmes (sin cruzar los que resbalan); en los demás, sin velocidad
                 sec = section[section["frame"].isin(steady)].copy()
@@ -807,7 +836,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
                     sec["_r"] = sec["frame"].map(sruns)
                     for _, sub in sec.groupby("_r"):
                         if len(sub) >= 2:
-                            t2 = smooth_track(sub, fps)
+                            t2 = smooth_track(sub, fps, stride)
                             t2 = t2[~t2["estimated"]].drop_duplicates("frame")
                             v.update(pd.Series(t2["speed_kmh"].to_numpy(), index=t2["frame"].to_numpy()))
                 s["speed_kmh"] = v.reindex(s["frame"].to_numpy()).to_numpy()
@@ -837,7 +866,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     jumps = mask_jumps(ball, fps, valid_frames)
     meta["ball_jump_frames"] = sorted(jumps)
     # cobertura real del balón (sobre TODOS los fotogramas): medido vs. situado (medido + interpolado corto)
-    meta["ball_measured_pct"] = round(100 * float(ball["detected"].mean()), 1)
+    meta["ball_measured_pct"] = round(min(100., 100 * float(ball["detected"].sum()) / max(1, -(-len(ball) // stride))), 1)
     meta["ball_located_pct"] = round(100 * float(ball["x"].notna().mean()), 1)
     meta["ball_static_objects"] = ball_raw.attrs.get("ball_static_objects", [])
     meta["possession_hold_s"] = POSSESSION_HOLD_S

@@ -1,5 +1,13 @@
 /* Diccionario español → inglés de la interfaz (tools/i18n_extract.cjs saca lo que falta). */
 window.PIZARRA_EN = {
+"Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.": "Distances, speeds and possession are empty in this match because of a Pizarra bug, now fixed.",
+"Se arregla sin volver a analizar el vídeo: tarda unos minutos.": "It can be repaired without analysing the video again: it takes a few minutes.",
+"Actualizar cifras": "Update figures",
+"Actualizando las cifras… La página se recarga sola al terminar.": "Updating the figures… The page reloads by itself when done.",
+"Actualizando las cifras": "Updating the figures",
+"Actualización de cifras interrumpida": "Figures update interrupted",
+"No se han podido actualizar las cifras ({0})": "The figures could not be updated ({0})",
+"Este partido no guarda las detecciones: hay que volver a analizarlo": "This match did not keep its detections: it has to be analysed again",
 "Pizarra · Partidos": "Pizarra · Matches",
 "Partidos": "Matches",
 "Sube el vídeo de un partido y Pizarra calcula distancias, sprints, posesión, pases y la forma de cada equipo.": "Upload a match video and Pizarra calculates distances, sprints, possession, passes and each team's shape.",

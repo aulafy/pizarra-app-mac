@@ -19,7 +19,12 @@ here.*
 
 ## Español
 
-### 0.10.0 · en desarrollo (rama principal; todavía sin `Pizarra.dmg`)
+### 0.10.1 · 22-12-2026
+- **Arreglo importante:** en la 0.10.0, las distancias, las velocidades y la posesión salían vacías o a cero al analizar
+  1 de cada 2 fotogramas, que es lo normal. Los partidos ya analizados no hay que repetirlos: al abrirlos sale
+  «Actualizar cifras», que las rehace en unos minutos.
+
+### 0.10.0 · 21-12-2026
 **Pizarra está en desarrollo continuo.** Desde el 21-12-2026 todas las mejoras del análisis se publican aquí, también
 los bancos de prueba con los que las medimos.
 - **Biblioteca:** partidos grabados en varios archivos, tiempo restante, cancelar un análisis y conservar el anterior
@@ -106,7 +111,12 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 
 ## English
 
-### 0.10.0 · in development (main branch; no `Pizarra.dmg` yet)
+### 0.10.1 · 2026-12-22
+- **Important fix:** in 0.10.0, distances, speeds and possession came out empty or zero when analysing 1 of every 2
+  frames, which is the default. Matches you already analysed don't need to be redone: open them and press "Update
+  figures", which rebuilds them in minutes.
+
+### 0.10.0 · 2026-12-21
 **Pizarra is under continuous development.** From 21 Dec 2026 every improvement to the analysis is published here,
 including the benchmarks we measure it with.
 - **Library:** matches recorded in several files, time left, cancel an analysis and keep the previous one if the new

@@ -50,6 +50,22 @@ class CalibrationGaps(unittest.TestCase):
         self.assertEqual(valid, set())
         self.assertEqual(info['checked'], 0)
 
+    def test_uno_de_cada_dos_fotogramas(self):
+        """El modo de fábrica analiza 1 de cada 2: tiene que dar velocidad, tiempo y posesión como si los viera todos."""
+        fps, f = 30, np.arange(0, 301)
+        full = pd.DataFrame(dict(frame=f, x=20 + 4 * f / fps, y=30.0, x_px=10.0, y_px=10.0))     # 4 m/s = 14,4 km/h
+        half = full[full.frame % 2 == 0]
+        a, b = metrics.smooth_track(full, fps), metrics.smooth_track(half, fps, 2)
+        self.assertEqual(int(b.estimated.sum()), 0)
+        self.assertEqual(a.speed_kmh.notna().sum(), b.speed_kmh.notna().sum())
+        self.assertAlmostEqual(float(b.speed_kmh.median()), 14.4, places=1)
+        hueco = metrics.smooth_track(half[(half.frame < 100) | (half.frame > 106)], fps, 2)      # hueco de verdad: 99 a 107
+        self.assertEqual(sorted(hueco.loc[hueco.estimated, "frame"]), list(range(99, 108)))
+        for seg, st in ((full, 1), (half, 2)):
+            tr = metrics.smooth_track(seg, fps, st).assign(label="A1", role="player", team_label="A")
+            pos, _ = metrics.possession(tr, metrics.ball_track(seg, 301, set(range(301))), fps, set(range(301)))
+            self.assertGreater(pos.team.notna().mean(), .9)
+
     def test_whole_gap_limits(self):
         for fps in (25, 30):
             for gap in (5, 6, 12, 13, 6 * fps, 6 * fps + 1, 8 * fps):

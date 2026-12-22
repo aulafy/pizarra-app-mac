@@ -32,7 +32,7 @@ def probar(kind: str, mid: str, error: Exception, cancelar: bool) -> dict:
                 S.guardar_previo(m)
             S.RUN["cancel"] = cancelar
             raise error
-        for n in ("_job_analyze", "_job_numbers", "_job_recalibrate"):
+        for n in ("_job_analyze", "_job_numbers", "_job_recalibrate", "_job_metrics"):
             setattr(S, n, trabajo)
         S.jobs.put((kind, mid)); S.jobs.join()
         return next(m for m in S.load() if m["id"] == mid)
@@ -46,6 +46,7 @@ def test_ningun_trabajo_deja_el_partido_colgado():
     casos = [(k, m, e, c) for k in ("analyze", "numbers", "recalibrate") for m in (NUEVO, VIEJO)
              for e, c in ((S.Cancelled(), True), (RuntimeError("se paró"), True), (RuntimeError("falló"), False),
                           (S.CalibrationNeededError("campo"), False), (S.FramingError("cerca"), False))]
+    casos += [("metrics", VIEJO, e, c) for e, c in ((S.Cancelled(), True), (RuntimeError("falló"), False))]
     for kind, mid, e, c in casos:
         m = probar(kind, mid, e, c)
         assert m["status"] in ("ready", "error") and not m.get("stage"), (kind, mid, repr(e), c, m)
