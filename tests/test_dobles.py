@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from analytics.dobles import quita_dobles  # noqa: E402
+from analytics.dobles import quita_dobles, quita_no_personas  # noqa: E402
 
 
 def d(*filas):
@@ -36,6 +36,14 @@ class Dobles(unittest.TestCase):
     def test_dos_jugadores_que_se_tapan(self):
         for otro in ((10, 2, 112, 98, 142, 178), (10, 2, 103, 85, 128, 160), (10, 2, 100, 60, 130, 120)):
             self.assertEqual(quita_dobles(d(*LARGO, otro))[1], 0, otro)
+
+    def test_focos_y_gente_sentada(self):
+        gente = [(f, t, 100 * t, 100, 100 * t + 30, 180) for t in range(1, 6) for f in range(20)]
+        sentado = [(f, 8, 700, 140, 740, 180) for f in range(20)]
+        se_tira = [(f, 9, 800, 100, 830, 180) if f < 12 else (f, 9, 790, 140, 860, 180) for f in range(20)]
+        r, n = quita_no_personas(d(*gente, *sentado, *se_tira))
+        self.assertEqual((n, set(r["track_id"])), (1, {1, 2, 3, 4, 5, 9}))
+        self.assertEqual(quita_no_personas(d())[1], 0)
 
     def test_otro_fotograma_y_vacio(self):
         self.assertEqual(quita_dobles(d(*LARGO))[1], 0)

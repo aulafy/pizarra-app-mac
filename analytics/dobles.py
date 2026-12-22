@@ -41,3 +41,19 @@ def quita_dobles(dets: pd.DataFrame) -> tuple[pd.DataFrame, int]:
         primero = np.where(iguales[q.index], q.l >= q.l_, a >= a_)
         fuera[np.where(primero, q.n_, q.n).astype(int)] = True
     return (dets[~fuera].reset_index(drop=True), int(fuera.sum())) if fuera.any() else (dets, 0)
+
+
+ANCHO, BAJO, CASI = 0.75, 0.65, 0.7
+
+
+def quita_no_personas(dets: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """(detecciones sin focos, vallas, perros, balones ni gente sentada, cuántos seguimientos se han quitado). Un seguimiento se va
+    si en más del 70 % de sus fotogramas el recuadro es casi tan ancho como alto y mide menos de dos tercios que la gente de
+    alrededor. Un jugador en el suelo o que se lanza lo es un rato, no casi siempre."""
+    if not len(dets):
+        return dets, 0
+    w, h = dets["x2"] - dets["x1"], dets["y2"] - dets["y1"]
+    raro = (w > ANCHO * h) & (h < BAJO * h.groupby(dets["frame"]).transform("median"))
+    parte = raro.groupby(dets["track_id"]).mean()
+    malos = parte.index[parte > CASI]
+    return (dets[~dets["track_id"].isin(malos)].reset_index(drop=True), len(malos)) if len(malos) else (dets, 0)

@@ -165,10 +165,11 @@ if __name__ == "__main__":
         meta["camera_flow"] = str(flow_path)
     # equipo de cada jugador, mirado muchas veces, y seguimientos que saltan de un jugador a un rival (analytics/equipos.py)
     if (a.equipos or not a.reuse) and len(dets) and not meta.get("team_split"):
-        from analytics.dobles import quita_dobles
+        from analytics.dobles import quita_dobles, quita_no_personas
         from analytics.equipos import corrige, lleva_dorsales
+        dets, meta["not_people"] = quita_no_personas(dets)   # focos, vallas, gente sentada, el balón
         dets, meta["double_boxes"] = quita_dobles(dets)      # la misma persona con dos recuadros a la vez
-        if meta["double_boxes"]:
+        if meta["double_boxes"] or meta["not_people"]:
             dets.to_csv(out / "detections.csv", index=False)
         step("Separando los equipos")
         try:
