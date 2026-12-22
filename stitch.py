@@ -108,9 +108,13 @@ if __name__ == "__main__":
     first_new = int(dets["track_id"].max()) + 1
     dets = split_switches(dets, colors)
     from analytics.stitch import revote_split_teams
-    dets.attrs["team_revotes"] = revote_split_teams(dets, colors, first_new)
+    por_recortes = "cortes" in (meta.get("team_split") or {})      # equipo ya decidido tramo a tramo (analytics/equipos.py)
+    dets.attrs["team_revotes"] = 0 if por_recortes else revote_split_teams(dets, colors, first_new)
     print(f"Cortes por cambio de jugador dentro de un tramo: {dets.attrs['cuts']}")
     kit = kit_groups(colors)
+    if por_recortes:                                         # nunca se unen dos equipos; los demás, por color
+        eq = dets.groupby("track_id")["team_vote"].first()
+        kit = {t: int(eq[t]) if t in eq and eq[t] == eq[t] else 10 + k for t, k in kit.items()}
     app = appearance(colors)
     tracks = tracklet_table(dets)
     sig = signature_fn(a.video, dets) if a.signature else None
@@ -128,7 +132,14 @@ if __name__ == "__main__":
     votes = dets.dropna(subset=["team_vote"]).groupby("track_id")["team_vote"].agg(lambda v: v.mode().iloc[0])
     dets["team_vote"] = dets["track_id"].map(votes)
     # color de camiseta por track (comprobación de árbitros): media de sus tramos, pesada por detecciones
-    lab = meta.get("track_lab") or {}
+    # los colores de antes de unir van con detections_raw.csv: al repetir la unión, meta ya los tiene por cadena
+    lab_raw = out / "track_lab_raw.json"
+    if lab_raw.exists():
+        lab = json.loads(lab_raw.read_text())
+    else:
+        lab = {} if meta.get("stitching") else meta.get("track_lab") or {}
+        if lab:
+            lab_raw.write_text(json.dumps(lab))
     if lab:
         new_lab = {}
         for tid, g in dets.groupby("track_id"):

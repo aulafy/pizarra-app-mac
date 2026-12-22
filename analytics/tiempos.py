@@ -13,7 +13,7 @@ from statistics import median
 
 # segundos de trabajo por segundo de vídeo, medidos con un partido de 10 min en un Mac M4 de 24 GB a batería (enchufado puede ir más rápido; se ajusta solo). El orden es el del análisis.
 REF = {"transcode": 0.01, "teams": 0.5, "analysis": 5.0, "Buscando el balón con zoom": 1.4, "Siguiendo el movimiento de la cámara": 0.0,
-       "Uniendo los tramos de cada jugador": 0.0, "Calibrando el campo automáticamente": 0.35,
+       "Separando los equipos": 0.1, "Uniendo los tramos de cada jugador": 0.0, "Calibrando el campo automáticamente": 0.35,
        "Calculando posiciones y métricas": 0.0, "Detectando momentos tácticos": 0.0, "Leyendo el marcador": 0.0,
        "Buscando las alineaciones": 0.0, "Puestos, dibujo y estilo de juego": 0.0, "calibrate": 0.0, "recompute": 0.0, "export": 0.1}
 TOPE = {"teams": 300.0}                                    # aprende las camisetas con un número fijo de fotogramas: de 5 min en adelante tarda igual

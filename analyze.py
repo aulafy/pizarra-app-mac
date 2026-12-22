@@ -125,7 +125,8 @@ if __name__ == "__main__":
         ball.to_csv(out / "ball_raw.csv", index=False)
         homs.to_csv(out / "homographies.csv", index=False)
         for stale in ("homographies_preanchor.csv", "auto_anchors.json", "auto_anchors_all.json", "ball_raw_prefill.csv",
-                      "homographies_preptz.csv", "homographies_precrop.csv", "camera_flow.npz", "detections_raw.csv"):
+                      "homographies_preptz.csv", "homographies_precrop.csv", "camera_flow.npz", "detections_raw.csv",
+                      "track_lab_raw.json"):
             (out / stale).unlink(missing_ok=True)          # de un análisis anterior: no valen para este
         if (out / "numbers.json").exists():               # dorsales leídos por id de track: ya no valen
             (out / "numbers.json").replace(out / "numbers_stale.json")
@@ -161,6 +162,19 @@ if __name__ == "__main__":
               f"{_t.time() - _t0:.0f} s", flush=True)
     if flow_path.exists() and not meta.get("fixed_camera"):
         meta["camera_flow"] = str(flow_path)
+    # equipo de cada jugador, mirado muchas veces, y seguimientos que saltan de un jugador a un rival (analytics/equipos.py)
+    if not a.reuse and len(dets) and not meta.get("team_split"):
+        from analytics.equipos import corrige
+        step("Separando los equipos")
+        try:
+            _d = corrige(a.video, dets, meta)
+            if _d is not dets:
+                dets = _d; dets.to_csv(out / "detections.csv", index=False)
+                (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))   # van juntos: colores y números de seguimiento
+            print(f"equipos por recortes: {meta['team_split']}", flush=True)
+        except Exception as e:  # noqa: BLE001                # con el reparto de antes el análisis sigue valiendo
+            print(f"equipos por recortes: no se ha podido ({e})", flush=True)
+            meta["team_split"] = dict(motivo=str(e)[:200])
     # fútbol amateur: un jugador sale partido en decenas de tramos (cruces, oclusiones, zoom). Se unen por posición
     # (llevada con el movimiento de cámara) y color de camiseta (stitch.py). En retransmisión, no (cortes de plano).
     _mins = max(1e-6, meta.get("frames", 0) / max(meta.get("fps", 25), 1) / 60)
@@ -174,11 +188,14 @@ if __name__ == "__main__":
         print(r.stdout.strip()[-300:], flush=True)
         if r.returncode == 0:
             dets = pd.read_csv(out / "detections.csv")
-            meta["stitching"] = json.loads((out / "meta.json").read_text()).get("stitching")
+            _um = json.loads((out / "meta.json").read_text())
+            meta["stitching"] = _um.get("stitching")
+            if _um.get("track_lab"):                         # colores ya con los números de las cadenas (árbitros falsos)
+                meta["track_lab"] = _um["track_lab"]
         else:
             print(f"unión de tramos fallida: {r.stderr.strip()[-300:]}", flush=True)
     from analytics.metrics import CalibrationNeeded
-    from analytics.calib_check import check as calib_check
+    from analytics.calib_check import check as calib_check, con_marcas
     from analytics.profile import from_meta as _fm
 
     def _nota(chk):
@@ -198,7 +215,7 @@ if __name__ == "__main__":
             if pl.get("checked", 0) >= 10 and share > 0.15 and chk.get("label") == "buena":
                 chk = dict(chk, label="mala" if share > 0.4 else "dudosa", label_lines="buena",
                            reason=f"jugadores inverosímiles en el {share:.0%} de los fotogramas comprobados")
-            return chk
+            return con_marcas(chk, meta.get("calibration"), pl)
         except Exception as e:  # noqa: BLE001
             return dict(score=None, label="error", error=str(e)[:200])
 
@@ -277,7 +294,7 @@ if __name__ == "__main__":
     # equipos desequilibrados (p. ej. el clasificador mezcló una equipación con el público): reclasificar por color
     tA = res["tracks"]; tA = tA[tA["role"] == "player"]["team_label"]
     shareA = float((tA == "A").mean()) if len(tA) else 0.5
-    if not 0.35 <= shareA <= 0.65 and not meta.get("team_relabel"):
+    if not 0.35 <= shareA <= 0.65 and not meta.get("team_relabel") and "cortes" not in (meta.get("team_split") or {}):
         import subprocess as _sp
         for name in ["tracks"]:
             res[name].to_csv(out / f"{name}.csv", index=False)

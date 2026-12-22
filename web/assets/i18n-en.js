@@ -1019,6 +1019,8 @@ window.PIZARRA_EN = {
 "Detectando momentos tácticos": "Detecting tactical moments",
 "Leyendo el marcador": "Reading the scoreboard",
 "Puestos, dibujo y estilo de juego": "Positions, formation and playing style",
+"equipos comprobados varias veces por jugador, no una sola": "teams checked several times per player, not just once",
+"Separando los equipos": "Telling the teams apart",
 "Uniendo los tramos de cada jugador": "Joining each player's segments",
 "Buscando jugadores y balón en el vídeo…": "Finding players and ball in the video…",
 "Leyendo dorsales en los Mac de ayuda": "Reading shirt numbers on the helper Macs",

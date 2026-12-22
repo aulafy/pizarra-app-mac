@@ -2025,6 +2025,7 @@ function processSummary(m) {
   if (m.calibration_check?.advantage != null) out.push(`calibración ${m.calibration_check.label} (encaje con las líneas: ${Math.round(100 * m.calibration_check.advantage)} de 100, donde 0 es como al azar)`);
   else if (m.calibration_check?.score != null) out.push(`calibración ${m.calibration_check.label} (${Math.round(100 * m.calibration_check.score)} % de líneas coincidentes)`);
   out.push((m.frame_stride || 1) > 1 ? `se analiza 1 de cada ${m.frame_stride} fotogramas` : "se analizan todos los fotogramas");
+  if (m.team_split?.cortes != null) out.push("equipos comprobados varias veces por jugador, no una sola");
   if (m.stitching) out.push("tramos de jugadores unidos");
   if (m.reid) out.push(`re-identificación (${fmt(m.reid.clean?.dropped || 0)} personas fuera del campo quitadas, ${fmt(m.reid.link?.links || 0)} uniones)`);
   if (m.ball_static_objects?.length) out.push(`${m.ball_static_objects.length} objetos fijos descartados como balón`);
