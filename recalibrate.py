@@ -48,14 +48,16 @@ if __name__ == "__main__":
 
     manual = None
     if a.manual:
-        from analytics.profile import from_meta as _fm, landmarks as _lm
-        lm = _lm(_fm(meta))                              # puntos con las medidas de ESTE campo (no siempre fútbol 11)
+        from analytics.profile import from_profile, landmarks as _lm
+        match = next(m for m in json.loads((ROOT / "web" / "data" / "matches.json").read_text()) if m["id"] == a.clip)
+        ficha = match.get("profile") or {}
+        pitch = from_profile(ficha)                      # las medidas de la ficha, no las calculadas en una calibración anterior
+        lm = _lm(pitch)                                  # puntos con las medidas de ESTE campo (no siempre fútbol 11)
         landmarks = {p_["id"]: (p_["x"], p_["y"]) for p_ in lm["points"]}
         # Puntos sobre líneas conocidas: solo se conoce una coordenada (la otra, NaN).
         # En la ficha se guardan como "ln_banda_cerca#2" (varios clics en la misma línea).
         for ln in lm.get("lines", []):
             landmarks[ln["id"]] = (ln["value"], float("nan")) if ln["axis"] == "x" else (float("nan"), ln["value"])
-        match = next(m for m in json.loads((ROOT / "web" / "data" / "matches.json").read_text()) if m["id"] == a.clip)
         manual = {}
         for anc in (match.get("calibration") or {}).get("anchors", []):
             pts = [(p_["x"], p_["y"], *landmarks[p_["id"].split("#")[0]]) for p_ in anc["points"]
@@ -116,6 +118,45 @@ if __name__ == "__main__":
 
     Hs, diag = camera.solve(kp_xy, kp_conf, M, ok, meta["width"], meta["height"], meta["fps"], manual=manual)
     diag["method"] = "manual" if a.manual else "camera_motion"
+    if a.manual:
+        # cámara que gira sin cambiar de sitio: una sola posición, y las líneas corrigen entre las imágenes marcadas
+        # (analytics/marcas.py). Se queda solo si encaja mejor que llevar los puntos con el movimiento.
+        try:
+            from analytics import marcas
+            from analytics.calib_check import check
+            de_serie = from_profile({"format": ficha.get("format")})
+            # con las medidas de serie, se miden a la vez que la cámara; si el entrenador puso las suyas, se respetan
+            medir = (pitch.length, pitch.width) == (de_serie.length, de_serie.width)
+            cajas = {f: g[["x1", "y1", "x2", "y2"]].to_numpy() for f, g in dets.groupby("frame")}
+            flujo = marcas.Flujo(np.arange(n_frames), M, ok, meta["width"])
+            if (out / "camera_flow.npz").exists():           # el medido al analizar es mejor que el de esta pasada
+                cf = np.load(out / "camera_flow.npz")
+                if len(cf["frames"]) and cf["frames"][-1] >= 0.98 * n_frames - 5:
+                    flujo = marcas.Flujo(cf["frames"], cf["M"], cf["ok"], meta["width"])
+            ultimo = [-1]
+
+            def avance(x):
+                if round(100 * x) != ultimo[0]:
+                    ultimo[0] = round(100 * x)
+                    print(f"\rcámara: {ultimo[0]}%", end="", flush=True)
+            r = marcas.calibrar(a.video, manual, cajas, flujo, pitch,
+                                meta["width"], meta["height"], meta["fps"], n_frames,
+                                progreso=avance, medidas=medir, plano_png=out / "plano_campo.png")
+            print()
+            if r and r[0]:
+                from dataclasses import replace
+                nuevo = replace(pitch, **r[1]["pitch"]) if r[1].get("pitch") else pitch
+                Hd = marcas.para_dibujar(r[0], r[1].get("lens"), meta["width"], meta["height"], nuevo)
+                va = check(a.video, Hs, pitch, n_frames=40).get("advantage") or 0
+                vb = check(a.video, Hd, nuevo, n_frames=40).get("advantage") or 0
+                # misma vara para los dos: encaje medio en todo el vídeo, contando los huecos como cero
+                pa, pb = va * len(Hs) / n_frames, vb * len(r[0]) / n_frames
+                print(f"Encaje con las líneas: puntos llevados {va:.2f} ({len(Hs) / n_frames:.0%} del vídeo), "
+                      f"cámara única {vb:.2f} ({len(r[0]) / n_frames:.0%})")
+                if pb > pa or vb > va + 0.1:
+                    Hs, diag = r[0], dict(r[1], previous_advantage=round(va, 3), pitch_from=[pitch.length, pitch.width])
+        except Exception as e:  # noqa: BLE001 — la calibración de siempre ya está hecha
+            print(f"\ncámara única no disponible: {str(e)[:200]}")
     print("Calibración:", diag)
 
     homs_path = out / "homographies.csv"
@@ -125,7 +166,10 @@ if __name__ == "__main__":
     seg = np.cumsum(~ok)
     rows = [dict(frame=f, segment=int(seg[f]), **{f"h{i}": v for i, v in enumerate((H / H[2, 2]).flatten())})
             for f, H in sorted(Hs.items())]
-    pd.DataFrame(rows).to_csv(homs_path, index=False)
+    homs_df = pd.DataFrame(rows)
+    if diag["method"] == "marcas":
+        homs_df["source"] = "marcas"                     # metrics.compute no la vuelve a suavizar ni a filtrar
+    homs_df.to_csv(homs_path, index=False)
     meta["calibration"] = diag
     meta["homography_coverage"] = diag["coverage"]
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))

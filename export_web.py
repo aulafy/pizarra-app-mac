@@ -344,6 +344,12 @@ def main(clip: str, video: str | None = None, white_team=None) -> None:
     web = ROOT / "web" / "data"
     web.mkdir(parents=True, exist_ok=True)
     tmp = web / f".{clip}.json.tmp"                        # de golpe: nunca queda un partido a medio escribir
+    plano, dst_plano = src / "plano_campo.png", web / f"{clip}_plano.jpg"
+    if (meta.get("calibration") or {}).get("track") == "panorama" and plano.exists():
+        import cv2
+        cv2.imwrite(str(dst_plano), cv2.imread(str(plano)), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    else:
+        dst_plano.unlink(missing_ok=True)               # la calibración actual ya no es la del plano
     tmp.write_text(json.dumps(data, separators=(",", ":")))
     tmp.replace(web / f"{clip}.json")
     video_link = web / f"{clip}.mp4"

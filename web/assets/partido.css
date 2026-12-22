@@ -312,6 +312,13 @@
 .pr-row button { cursor:pointer; padding:7px 10px; background:var(--card-2); color:inherit; border:1px solid currentColor; border-radius:8px }
 .pr-row button[aria-pressed=true] { background:#7beac2; color:#10252c }
 .pr-row button:disabled { opacity:.45 }
+.pr-opciones { display:grid; grid-template-columns:minmax(220px, 300px) 1fr; gap:12px; align-items:start; margin:8px 0 }
+.pr-opciones svg { width:100%; height:auto; background:#14532d; border-radius:6px }
+.pr-opciones .linea { stroke:#f8fafc; stroke-width:.35; fill:none; opacity:.7 }
+.pr-opciones .opc { stroke-width:.9; stroke-linecap:round }
+.pr-opciones .mejor { stroke-dasharray:2 1.2 }
+.pr-opciones text { font:3.2px system-ui, sans-serif; fill:#f8fafc; paint-order:stroke; stroke:#0b1410; stroke-width:.6 }
+@media (max-width:640px) { .pr-opciones { grid-template-columns:1fr } }
 #prCount { margin-right:auto }
 
 .live-tools { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; margin:8px 0 4px }

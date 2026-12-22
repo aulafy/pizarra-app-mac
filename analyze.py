@@ -53,6 +53,7 @@ if __name__ == "__main__":
     p.add_argument("--pitch-every", type=int, default=2)
     p.add_argument("--frame-stride", type=int, default=2)
     p.add_argument("--comprobar-encuadre", action="store_true", help="parar (código 4) si el plano es demasiado cercano")
+    p.add_argument("--avance", type=Path, help="carpeta donde guardar por dónde va la detección, para seguir si se corta")
     p.add_argument("--out-name", help="carpeta de salida (por defecto, el nombre del vídeo)")
     a = p.parse_args()
 
@@ -75,6 +76,10 @@ if __name__ == "__main__":
         homs = pd.read_csv(out / "homographies.csv")
         meta = json.loads((out / "meta.json").read_text())
         if _m.get("profile") or meta.get("profile"):  # al recalcular, manda el perfil actual de la ficha
+            medido = (meta.get("calibration") or {}).get("pitch")
+            if medido:                                   # medidas sacadas del vídeo al calibrar (analytics/plano.py)
+                from dataclasses import replace
+                pitch = replace(pitch, length=float(medido["length"]), width=float(medido["width"]))
             meta["profile"] = pitch.to_dict(); meta["pitch_m"] = [pitch.length, pitch.width]
         # color de equipación con el cálculo actual (sin volver a detectar)
         from analytics.pipeline import KIT_COLORS_V, kit_colors_from_video
@@ -92,6 +97,9 @@ if __name__ == "__main__":
             try:
                 _om = json.loads((out / "meta.json").read_text())
                 _op = _om.get("profile") or {}
+                _cal = _om.get("calibration") or {}
+                if _cal.get("pitch") and _cal.get("pitch_from"):     # el campo se midió al calibrar: cuenta la ficha de la que partió
+                    _op = dict(_op, length=_cal["pitch_from"][0], width=_cal["pitch_from"][1])
                 _prev_ok = (abs(float(_op.get("length", 0)) - pitch.length) < 0.01 and
                             abs(float(_op.get("width", 0)) - pitch.width) < 0.01 and
                             _op.get("layout", "own") == getattr(pitch, "layout", "own") and
@@ -100,6 +108,7 @@ if __name__ == "__main__":
                 _prev_ok = False
             if _prev_ok:
                 shutil.copy(out / "homographies.csv", out / "homographies_prev.csv")
+                (out / "calibration_prev.json").write_text(json.dumps(_cal))     # su lente y sus medidas: sin ellas no vale
         if not _prev_ok:
             (out / "homographies_prev.csv").unlink(missing_ok=True)
         from analytics.encuadre import EncuadreCercano
@@ -108,7 +117,7 @@ if __name__ == "__main__":
                                                                     comprobar_encuadre=a.comprobar_encuadre,
                                                                     backend=a.backend, pitch_every=a.pitch_every,
                                                                     frame_stride=a.frame_stride, pitch=pitch, live=out.name,
-                                                                    cortes=tuple(partes.cortes(_m))))
+                                                                    cortes=tuple(partes.cortes(_m))), avance=a.avance)
         except EncuadreCercano as e:
             print(f"FRAMING_CLOSE: {e}", flush=True)
             sys.exit(4)
@@ -172,6 +181,11 @@ if __name__ == "__main__":
     from analytics.calib_check import check as calib_check
     from analytics.profile import from_meta as _fm
 
+    def _nota(chk):
+        """Con qué se comparan dos calibraciones: la ventaja sobre el azar (la nota de líneas sola premia el ruido)."""
+        chk = chk or {}
+        return chk.get("advantage") if chk.get("advantage") is not None else 0.0
+
     def _check(res_):
         try:
             from analytics.fixedcal import FixedCamera
@@ -227,28 +241,37 @@ if __name__ == "__main__":
                 res2 = compute(dets, ball, homs2, meta); chk2 = _check(res2)
             except CalibrationNeeded:
                 res2, chk2 = None, None
-            if chk2 and (chk2.get("score") or 0) > (before.get("score") or 0) + 0.05:
+            if chk2 and _nota(chk2) > _nota(before) + 0.05:
                 res, homs = res2, homs2; meta["calibration_check"] = chk2
-                meta["auto_anchor"] = dict(before=before.get("score"), after=chk2.get("score"))
-                print(f"calibración mejorada con anclas automáticas: {before.get('score')} → {chk2.get('score')}", flush=True)
+                meta["auto_anchor"] = dict(before=_nota(before), after=_nota(chk2))
+                print(f"calibración mejorada con anclas automáticas: {_nota(before)} → {_nota(chk2)}", flush=True)
             else:                                        # no mejora: se deja la calibración de antes
                 import shutil as _sh
                 if (out / "homographies_preanchor.csv").exists():
                     _sh.copy(out / "homographies_preanchor.csv", out / "homographies.csv")
     # calibración del análisis anterior (mismo vídeo y medidas): si encaja mejor con las líneas, se queda esa
     if (out / "homographies_prev.csv").exists() and not a.reuse:
+        _nueva, _ganada = meta, False
         try:
             _hp = pd.read_csv(out / "homographies_prev.csv")
+            _cal = json.loads((out / "calibration_prev.json").read_text()) if (out / "calibration_prev.json").exists() else {}
+            meta = dict(_nueva, calibration=_cal)
+            if _cal.get("pitch"):
+                meta["profile"] = dict(pitch.to_dict(), **{k: float(_cal["pitch"][k]) for k in ("length", "width")})
+                meta["pitch_m"] = [meta["profile"]["length"], meta["profile"]["width"]]
             _rp = compute(dets, ball, _hp, meta); _cp = _check(_rp)
-            _now = (meta.get("calibration_check") or {}).get("score") or 0
-            if (_cp.get("score") or 0) > _now + 0.03:
-                print(f"calibración anterior mejor: {_cp.get('score')} frente a {_now}: se mantiene", flush=True)
+            _now = _nota(_nueva.get("calibration_check"))
+            if _nota(_cp) > _now + 0.05:
+                print(f"calibración anterior mejor: {_nota(_cp)} frente a {_now}: se mantiene", flush=True)
                 res, homs = _rp, _hp
                 _hp.to_csv(out / "homographies.csv", index=False)
                 meta["calibration_check"] = _cp
-                meta["calibration_kept_previous"] = dict(previous=_cp.get("score"), new=_now)
+                meta["calibration_kept_previous"] = dict(previous=_nota(_cp), new=_now)
+                _ganada = True
         except CalibrationNeeded:
             pass
+        if not _ganada:
+            meta = _nueva
     from analytics.encuadre import encuadre
     meta["encuadre"] = encuadre(dets, meta["height"])
     # equipos desequilibrados (p. ej. el clasificador mezcló una equipación con el público): reclasificar por color

@@ -33,6 +33,26 @@ function errors(f, H) {
   });
 }
 
+// Metros que se pueden pedir en cada punto: en la banda lejana de una cámara baja un solo píxel son 0,7 m, así que un clic
+// perfecto puede quedar a más de un metro. Se admite lo que ocupan ahí 8 px de un vídeo de 1920 (mínimo 1 m, máximo 8).
+function tolerancias(f, H) {
+  const d = 8 * C.w / 1920;
+  return ptsOf(f).map((p) => {
+    const a = homApply(H, p.x, p.y), lm = lmOf(p.id);
+    const m = [[d, 0], [0, d], [0, -d]].map(([x, y]) => {
+      const b = homApply(H, p.x + x, p.y + y);
+      return a && b ? Math.hypot(Number.isNaN(lm.x) ? 0 : b[0] - a[0], Number.isNaN(lm.y) ? 0 : b[1] - a[1]) : 0;
+    });
+    return Math.min(8, Math.max(1, ...m.filter(Number.isFinite)));
+  });
+}
+// Si los puntos de este fotograma son los que ya se aplicaron, se juzgan con el resultado (todo el vídeo y la lente);
+// si se acaban de tocar, con lo que sale de esta imagen sola.
+const firma = (f) => ptsOf(f).map((p) => `${p.id}:${Math.round(p.x)},${Math.round(p.y)}`).sort().join("|");
+const recuerdaAplicados = () => { C.aplicados = new Map([...C.anchors.keys()].map((f) => [f, firma(f)])); };
+const aplicadaH = (f) => (C.data?.calibration?.method === "marcas" && ptsOf(f).length && C.aplicados?.get(f) === firma(f) && currentHFromData(f)) || null;
+const juicioH = (f) => aplicadaH(f) || frameH(f);
+
 // Error de cada punto con la calibración hecha SIN él (validación cruzada): con lo justo, el ajuste siempre
 // encaja; si al quitar un punto los demás no lo predicen, la calibración no está comprobada.
 // ¿Los puntos del campo marcados están casi en una línea? Entonces la homografía no queda fijada en la otra dirección
@@ -67,7 +87,7 @@ function drawOverlay() {
   const { ctx, w } = fitCanvas(overlay);
   ctx.clearRect(0, 0, overlay.width, overlay.height);
   const s = w / C.w;
-  const H = frameH(C.frame);
+  const H = juicioH(C.frame);
   if (H) {
     const Hpi = homInv(H);
     if (Hpi) drawPitchOnImage(ctx, Hpi, s, { color: "rgba(159,232,112,.95)", width: 2, imgW: C.w, imgH: C.h });
@@ -76,11 +96,11 @@ function drawOverlay() {
     const Hpi = Hc && homInv(Hc);
     if (Hpi) drawPitchOnImage(ctx, Hpi, s, { color: "rgba(255,255,255,.55)", width: 1.5, dash: [6, 5], imgW: C.w, imgH: C.h });
   }
-  const errs = H ? errors(C.frame, H) : [];
+  const Hj = juicioH(C.frame), errs = Hj ? errors(C.frame, Hj) : [], tol = Hj ? tolerancias(C.frame, Hj) : [];
   ptsOf(C.frame).forEach((p, i) => {
     const x = p.x * s, y = p.y * s, sel = C.selPoint === p.id;
     ctx.beginPath(); ctx.arc(x, y, sel ? 9 : 7, 0, Math.PI * 2);
-    ctx.fillStyle = errs[i] > 1.5 ? "#f87171" : "#9fe870"; ctx.fill();
+    ctx.fillStyle = errs[i] > tol[i] ? "#f87171" : "#9fe870"; ctx.fill();
     ctx.lineWidth = 2; ctx.strokeStyle = "#0b0f0d"; ctx.stroke();
     if (sel) { ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.strokeStyle = "#fff"; ctx.stroke(); }
     ctx.font = "600 12px -apple-system, sans-serif"; ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -142,11 +162,11 @@ function drawPlan() {
 }
 
 function drawSide() {
-  const pts = ptsOf(C.frame), H = frameH(C.frame), errs = H ? errors(C.frame, H) : [];
+  const pts = ptsOf(C.frame), H = juicioH(C.frame), errs = H ? errors(C.frame, H) : [], tol = H ? tolerancias(C.frame, H) : [];
   $("frameInfo").textContent = `· ${mmss(C.frame / C.fps)} (frame ${C.frame})`;
   $("pts").innerHTML = pts.length ? pts.map((p, i) => `<div class="pt ${C.selPoint === p.id ? "sel" : ""}" data-id="${p.id}" tabindex="0" data-pulsa>
       <span>${esc(labelOf(p.id))}</span>
-      <span class="err ${errs[i] > 1.5 ? "bad" : ""}">${H ? `${fmt(errs[i], 1)} m` : ""}</span>
+      <span class="err ${errs[i] > tol[i] ? "bad" : ""}">${H ? `${fmt(errs[i], 1)} m` : ""}</span>
       <button data-del="${p.id}" title="Quitar" aria-label="Quitar punto"><svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button></div>`).join("")
     : `<div class="empty">Ninguno todavía.</div>`;
   const q = $("quality");
@@ -154,13 +174,16 @@ function drawSide() {
   const neq = pts.reduce((s, p) => s + (lmOf(p.id).line ? 1 : 2), 0);
   if (!H) { q.className = "quality"; q.textContent = pts.length ? "Aún no hay bastantes puntos para la vista previa de este fotograma (4 puntos, o menos si añades clics sobre líneas). Aun así, ya cuentan en el ajuste conjunto." : "Marca puntos o líneas que se vean en este fotograma."; }
   else {
-    const maxe = Math.max(...errs);
-    const loo = looErrors(C.frame), unk = loo.filter((e) => e == null).length, maxl = Math.max(0, ...loo.filter((e) => e != null));
-    if (neq <= 8) { q.className = "quality warn"; q.textContent = "Con lo justo para calibrar, siempre encaja: añade 1–2 puntos más para comprobar que es correcto."; }
+    const fuera = errs.filter((e, i) => e > tol[i]), maxe = Math.max(0, ...fuera);
+    const loo = looErrors(C.frame), unk = loo.filter((e) => e == null).length, maxl = Math.max(0, ...loo.filter((e) => e != null)), firme = loo.every((e, i) => e == null || e <= 2 * tol[i]);
+    if (aplicadaH(C.frame)) {
+      q.className = `quality ${fuera.length ? "warn" : "ok"}`;
+      q.textContent = fuera.length ? `Hay un punto que no encaja (${fmt(maxe, 1)} m): revisa el marcado en rojo.` : "Aplicado: estos puntos cuadran con el campo calculado para todo el vídeo.";
+    } else if (neq <= 8) { q.className = "quality warn"; q.textContent = "Con lo justo para calibrar, siempre encaja: añade 1–2 puntos más para comprobar que es correcto."; }
     else if ((anchoNube(C.frame) ?? 99) < 4) { q.className = "quality warn"; q.textContent = "Los puntos están casi en una misma línea del campo: así la calibración no queda fijada aunque encaje. Añade un punto lejos de esa línea (otra área, el círculo o una esquina)."; }
-    else if (maxe > 1.0) { q.className = "quality warn"; q.textContent = `Hay un punto que no encaja (${fmt(maxe, 1)} m): revisa el marcado en rojo.`; }
+    else if (fuera.length) { q.className = "quality warn"; q.textContent = `Hay un punto que no encaja (${fmt(maxe, 1)} m): revisa el marcado en rojo.`; }
     else if (unk) { q.className = "quality warn"; q.textContent = `Encaja, pero aún no se puede comprobar: sin ${unk === 1 ? "uno de los puntos" : `${unk} de los puntos`} no queda bastante para calibrar. Añade puntos en otra zona del campo (no todos en la misma línea).`; }
-    else if (maxl <= 2.0) { q.className = "quality ok"; q.textContent = `Calibración comprobada: quitando cada punto, los demás lo predicen con ${fmt(maxl, 1)} m de error como mucho.`; }
+    else if (firme) { q.className = "quality ok"; q.textContent = `Calibración comprobada: quitando cada punto, los demás lo predicen con ${fmt(maxl, 1)} m de error como mucho.`; }
     else { q.className = "quality warn"; q.textContent = `Encaja con los puntos marcados, pero no se sostiene: quitando un punto, los demás lo sitúan a ${fmt(maxl, 1)} m. Revisa qué es cada línea o añade puntos en otra zona.`; }
   }
   const frames = [...C.anchors.keys()].filter((f) => ptsOf(f).length).sort((a, b) => a - b);
@@ -168,7 +191,10 @@ function drawSide() {
   $("anchors").innerHTML = frames.length ? frames.map((f) => {
     const r = res[String(f)];
     const tag = r == null ? "" : ` · <span style="color:${r > 1.5 ? "var(--warn)" : "var(--accent)"}">${fmt(r, 1)} m</span>`;
-    return `<button data-frame="${f}" class="${f === C.frame ? "cur" : ""}" title="${r == null ? "Aún no aplicado" : "Error medio de sus puntos tras aplicar"}">${mmss(f / C.fps)}<em>${ptsOf(f).length} pts${tag}</em></button>`;
+    // puntos que el cálculo apartó por no cuadrar con los demás (se avisa mientras sigan donde estaban)
+    const mal = (C.data?.calibration?.bad_marks || []).filter((b) => Math.abs(b.frame - f) <= C.fps && ptsOf(f).some((p) => Math.abs(p.x - b.x) < 2 && Math.abs(p.y - b.y) < 2)).length;
+    const aviso = mal ? ` · <span style="color:var(--warn)">${mal === 1 ? "1 punto no cuadra" : `${mal} puntos no cuadran`}</span>` : "";
+    return `<button data-frame="${f}" class="${f === C.frame ? "cur" : ""}" title="${mal ? "Hay puntos que no cuadran con los demás y no se han usado: revísalos" : r == null ? "Aún no aplicado" : "Error medio de sus puntos tras aplicar"}">${mmss(f / C.fps)}<em>${ptsOf(f).length} pts${tag}${aviso}</em></button>`;
   }).join("") : `<div class="empty">Ninguno. Hacen falta al menos 4 puntos en total, que no estén todos en la misma línea.</div>`;
   $("anchorStrip").innerHTML = frames.map((f) => `<i data-teclado="lista de fotogramas" class="${ptsOf(f).length < 4 ? "partial" : ""}" style="left:${(100 * f) / Math.max(1, C.n - 1)}%" data-frame="${f}" title="${mmss(f / C.fps)}"></i>`).join("");
   $("timeLabel").textContent = mmss(C.frame / C.fps);
@@ -374,14 +400,27 @@ async function poll() {
   $("applyBtn").disabled = false;
   if (m.calib_error || m.status === "error") { $("status").innerHTML = `<span style="color:var(--danger)">${esc(m.calib_error || m.error)}</span>`; return; }
   C.data = await api(`data/${encodeURIComponent(C.id)}.json?t=${Date.now()}`);
+  await ponCampo();
   const cal = C.data.calibration || {};
   $("status").innerHTML = cal.method === "fixed"
     ? `Cámara fija calibrada: las líneas del modelo explican el ${fmt(100 * (cal.explained ?? 0))} % de las líneas blancas detectadas (${cal.clicks} clics + ${cal.line_points} puntos de línea). <a href="partido.html?id=${encodeURIComponent(C.id)}">Abrir análisis</a>`
     : `Calibración aplicada: ${fmt(100 * (cal.coverage ?? 0))} % del vídeo calibrado. Revisa otros fotogramas: la línea discontinua muestra el resultado. <a href="partido.html?id=${encodeURIComponent(C.id)}">Abrir análisis</a>`;
+  recuerdaAplicados();
+  drawPlano();
   render();
   drawPreview().catch(() => {});
 }
 
+
+// ---------- el campo visto desde arriba, reconstruido con las líneas de todo el vídeo ----------
+function drawPlano() {
+  const cal = C.data?.calibration || {}, el = $("plano");
+  el.hidden = cal.track !== "panorama";
+  if (el.hidden) return;
+  $("planoImg").src = `data/${encodeURIComponent(C.id)}_plano.jpg?t=${Date.now()}`;
+  $("planoImg").onerror = () => { el.hidden = true; };
+  $("planoMedidas").textContent = cal.pitch ? `Pizarra calcula que el campo mide ${fmt(cal.pitch.length, 1)} × ${fmt(cal.pitch.width, 1)} m. Si sabes las medidas exactas, ponlas en la ficha del partido y vuelve a calibrar.` : "";
+}
 
 // ---------- vista previa en 3 fotogramas: la calibración del servidor sobre momentos sin puntos marcados ----------
 async function drawPreview() {
@@ -411,6 +450,16 @@ async function drawPreview() {
   }
 }
 
+// puntos y dibujo con las medidas de este campo; se repite al aplicar, porque la calibración puede haberlas calculado
+async function ponCampo() {
+  const lm = C.data.meta.landmarks || await api("assets/landmarks.json");   // puntos con las medidas de este campo
+  C.landmarks = lm.points;
+  C.lines = (lm.lines || []).map((l) => ({ ...l, line: true, x: l.axis === "x" ? l.value : NaN, y: l.axis === "y" ? l.value : NaN }));
+  C.byId = Object.fromEntries([...lm.points, ...C.lines].map((p) => [p.id, p]));
+  C.fps = C.data.meta.fps; C.n = C.data.meta.frames; C.w = C.data.meta.width; C.h = C.data.meta.height;
+  setPitchProfile(C.data.meta.profile);
+}
+
 (async function init() {
   if (!C.id) { location.href = "index.html"; return; }
   C.match = await api(`/api/matches/${encodeURIComponent(C.id)}`);
@@ -420,23 +469,22 @@ async function drawPreview() {
   // si el campo no se reconoció nunca, el partido aún no tiene datos: basta con el vídeo y sus medidas
   C.data = C.match.status === "error" || C.match.needs_calibration
     ? await api(`/api/matches/${encodeURIComponent(C.id)}/medidas`) : await api(`data/${encodeURIComponent(C.id)}.json`);
-  const lm = C.data.meta.landmarks || await api("assets/landmarks.json");   // puntos con las medidas de este campo
-  C.landmarks = lm.points;
-  C.lines = (lm.lines || []).map((l) => ({ ...l, line: true, x: l.axis === "x" ? l.value : NaN, y: l.axis === "y" ? l.value : NaN }));
-  C.byId = Object.fromEntries([...lm.points, ...C.lines].map((p) => [p.id, p]));
-  C.fps = C.data.meta.fps; C.n = C.data.meta.frames; C.w = C.data.meta.width; C.h = C.data.meta.height;
-  setPitchProfile(C.data.meta.profile);
+  await ponCampo();
   $("slider").max = C.n - 1;
   for (const a of C.match.calibration?.anchors || []) C.anchors.set(a.frame, a.points.filter((p) => lmOf(p.id)));
-  C.guia = await api(`/api/matches/${encodeURIComponent(C.id)}/guia`).catch(() => null);
-  if (C.guia?.fija) { $("bgWrap").hidden = false; bgLayer.src = C.guia.fondo; }
-  // sin calibración guardada, el modo sale de mirar el vídeo: si la mediana sale borrosa, la cámara se mueve
-  const guessed = C.guia ? (C.guia.fija ? "fixed" : "moving") : ((C.match.calibration?.anchors || []).length > 1 ? "moving" : "fixed");
-  const mode = C.match.calibration?.camera || guessed;
-  for (const r of document.querySelectorAll('input[name="camMode"]')) {
-    r.checked = r.value === mode;
-    r.addEventListener("change", () => { C.dirty = true; });
-  }
+  const eligeModo = (mode) => { for (const r of document.querySelectorAll('input[name="camMode"]')) r.checked = r.value === mode; };
+  for (const r of document.querySelectorAll('input[name="camMode"]')) r.addEventListener("change", () => { C.dirty = true; C.modoElegido = true; });
+  const guardado = C.match.calibration?.camera;
+  eligeModo(guardado || ((C.match.calibration?.anchors || []).length > 1 ? "moving" : "fixed"));
+  // Mirar el vídeo entero para saber si la cámara está fija puede tardar: la página no espera, se completa cuando llega
+  if (C.match.status !== "processing") recuerdaAplicados();
+  api(`/api/matches/${encodeURIComponent(C.id)}/guia`).then((guia) => {
+    C.guia = guia;
+    if (guia.fija) { $("bgWrap").hidden = false; bgLayer.src = guia.fondo; }
+    // sin calibración guardada, el modo sale de mirar el vídeo: si la mediana sale borrosa, la cámara se mueve
+    if (!guardado && !C.modoElegido) eligeModo(guia.fija ? "fixed" : "moving");
+    render();
+  }).catch(() => {});
   video.src = `data/${encodeURIComponent(C.id)}.mp4`;
   await new Promise((res) => video.addEventListener("loadeddata", res, { once: true }));
   // calibración guiada: si el control de calidad marcó fotogramas malos, se proponen para marcar puntos
@@ -447,9 +495,14 @@ async function drawPreview() {
     $("todoList").addEventListener("click", (e) => { const b = e.target.closest("[data-frame]"); if (b) { goto(+b.dataset.frame); draw(); } });
     C.onRender = draw; draw();
   }
-  C.best = (await api(`/api/matches/${encodeURIComponent(C.id)}/guia?mejores=1`).catch(() => ({ mejores: [] }))).mejores || [];
-  const first = todo[0] ?? [...C.anchors.keys()].sort((a, b) => a - b)[0] ?? C.best[0];
+  const first = todo[0] ?? [...C.anchors.keys()].sort((a, b) => a - b)[0];
   goto(first ?? 0);
+  api(`/api/matches/${encodeURIComponent(C.id)}/guia?mejores=1`).then((g) => {
+    C.best = g.mejores || [];
+    if (first == null && !C.frame && !C.anchors.size && C.best.length) goto(C.best[0]);     // si ya se ha movido, no se le mueve
+    else render();
+  }).catch(() => {});
+  drawPlano();
   drawPreview().catch(() => {});
   if (C.match.status === "processing" && ["calibrate", "recompute"].includes(C.match.stage)) { $("applyBtn").disabled = true; poll(); }
 })().catch((e) => noAbre(e));                               // nunca una página a medias sin explicación

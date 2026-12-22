@@ -32,3 +32,24 @@ test("La media usa solo lo medido y calla si casi nunca se puede calcular", () =
   assert.equal(E.media(d(Array(N).fill(null).map((_, i) => (i < 30 ? I : null))), 0, N - 1, op), null);       // 5 % del tiempo
   const est = d(Array(N).fill(I)); est.tracks.forEach((t) => (t.est = [[0, N - 1]])); assert.equal(E.media(est, 0, N - 1, op), null);
 });
+const I = [1, 0, 0, 0, 1, 0, 0, 0, 1], N = 1200, FPS = 10, op = {...D, inv: (H) => H};
+// x(k): posición de A y de B en el fotograma k
+const juego = (xa, xb, w = 105) => ({meta: {fps: FPS, width: w, height: 68}, homs: {step: 1, H: Array(N).fill(I)}, tracks: [10, 25, 43, 58].flatMap((y) => [["A", xa], ["B", xb]].map(([team, x]) =>
+  ({team, f0: 0, x: Array.from({length: N}, (_, k) => x(k)), y: Array(N).fill(y), v: Array(N).fill(0), est: []})))});
+test("El mapa dice quién domina cada zona y deja vacío lo que no se ve", () => {
+  const z = E.media(juego(() => 30, () => 75), 0, N - 1, op).zonas;
+  assert.equal(z.length, 18); assert.ok(z[0].A > 95 && z[5].A < 5 && z[12].A > 95);
+  const v = E.media(juego(() => 30, () => 75, 50), 0, N - 1, op).zonas;       // la cámara solo enseña x < 50
+  assert.ok(v[0] && v[1] && !v[3] && !v[5]);
+});
+test("Tras el descanso se gira: no mezcla las dos porterías", () => {
+  const d = juego((k) => (k < 600 ? 30 : 75), (k) => (k < 600 ? 75 : 30));
+  const sin = E.media(d, 0, N - 1, op).zonas, con = E.media(d, 0, N - 1, {...op, descanso: 600}).zonas;
+  assert.ok(Math.abs(sin[0].A - 50) < 5 && con[0].A > 95 && con[5].A < 5);
+  assert.ok(E.media(d, 600, N - 1, {...op, descanso: 600}).zonas[0].A < 5);      // solo la segunda parte: como se ve
+});
+test("Los momentos de una zona son del equipo que la domina y están separados", () => {
+  const z = E.media(juego(() => 30, () => 75), 0, N - 1, op).zonas[0];
+  assert.ok(z.masA.length >= 2 && z.masA.length <= 5 && !z.masB.length);
+  z.masA.slice(1).forEach((f, i) => assert.ok(f - z.masA[i] >= 200));
+});

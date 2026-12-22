@@ -62,6 +62,7 @@ class Cronometro:
     def __init__(self, archivo: Path, video: float, reloj=time.time):
         self.f, self.video, self.reloj = archivo, video, reloj
         self.hist, self.hechos, self.tramo, self.t0 = leer(archivo), {}, None, reloj()
+        self.reanudado, self.desde = False, None           # sigue uno cortado: lo ya hecho no lo midió este reloj
 
     def paso(self, tramo: str, frac: float) -> float | None:
         ahora = self.reloj()
@@ -69,12 +70,19 @@ class Cronometro:
             if self.tramo:
                 self.hechos[self.tramo] = self.hechos.get(self.tramo, 0) + ahora - self.t0
             self.tramo, self.t0 = tramo, ahora
-        return queda(self.hist, self.video, self.hechos, tramo, frac, ahora - self.t0)
+        lleva = ahora - self.t0
+        if self.reanudado and tramo == "analysis":
+            if self.desde is None and frac > 0:
+                self.desde, self.t0, lleva = frac, ahora, 0.0
+            hecho = frac - (self.desde or 0)
+            # lo que habría tardado hasta aquí: a la velocidad de ahora o, recién reanudado, a la de otras veces
+            lleva = lleva * frac / hecho if hecho >= 0.01 else ritmos(self.hist)["analysis"] * self.video * frac
+        return queda(self.hist, self.video, self.hechos, tramo, frac, lleva)
 
     def fin(self) -> None:
         """El análisis ha terminado bien: se apunta para los siguientes."""
         self.paso("", 0)
-        if self.video > 0:
+        if self.video > 0 and not self.reanudado:          # con el tiempo a medias engañaría a los siguientes
             tmp = self.f.with_suffix(".tmp")
             tmp.write_text(json.dumps([*self.hist, dict(video=round(self.video, 1), tramos={k: round(v, 1) for k, v in self.hechos.items() if k in REF})][-GUARDAR:]))
             tmp.replace(self.f)

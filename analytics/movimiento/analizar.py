@@ -107,10 +107,10 @@ def main():
         if a.track is None or a.fin is None:
             ap.error("--partido necesita --track y --fin")
         video, cajas_fijas = cajas_de_partido(a.partido, a.track, a.inicio, a.fin, a.video)
-        origen = f"{a.partido.name}, jugador {a.track}, {a.inicio:.1f}–{a.fin:.1f} s"
+        origen = f"{a.partido.name}, jugador {a.track}"
     elif a.video:
         video = a.video
-        origen = f"{video.name}, {a.inicio:.1f}–{(a.fin or 0):.1f} s"
+        origen = video.name
     else:
         ap.error("indica un vídeo o --partido")
     nombre = a.nombre or f"{Path(video).stem}_{int(a.inicio)}"
@@ -124,6 +124,10 @@ def main():
     if len(r["frames"]) == 0 or np.isnan(r["pts"]).all():
         raise SystemExit("No se encontró a ninguna persona en el tramo")
     t_pose = time.time() - t0
+    # tramo analizado de verdad (un cambio de plano lo acorta por delante o por detrás)
+    ini_real = float(r.get("inicio", a.inicio))
+    fin_real = ini_real + len(r["frames"]) / r["fps"]
+    origen = f"{origen}, {ini_real:.1f}–{fin_real:.1f} s"
     res = analizar(r["pts"], r["conf"], r["cajas"], r["fps"])
     if r.get("corte_s") is not None:
         res["avisos"].insert(0, f"Cambio de plano a los {r['corte_s']:.2f} s del vídeo: el análisis se detiene ahí.")
@@ -136,7 +140,7 @@ def main():
         res["comparacion_yolo"] = comparar_yolo(r["frames"], r["cajas"], res, r["fps"])
     np.savez_compressed(out / "poses.npz", pts=r["pts"], conf=r["conf"], cajas=r["cajas"], P=res["P"], fps=r["fps"])
     guardar = {k: v for k, v in res.items() if k not in ("P", "P_dibujo")}
-    guardar["tramo"] = dict(inicio_s=round(float(r.get("inicio", a.inicio)), 2), fin_s=a.fin, track=a.track, origen=origen)
+    guardar["tramo"] = dict(inicio_s=round(float(r.get("inicio", a.inicio)), 2), fin_s=round(fin_real, 2), track=a.track, origen=origen)
     guardar["rendimiento"] = dict(segundos_pose=round(t_pose, 1), fps_proceso=round(len(r["frames"]) / t_pose, 1))
     (out / "metricas.json").write_text(json.dumps(_limpio(guardar), ensure_ascii=False, indent=1))
     escribir_html(res, out / "informe.html", "video.mp4", nombre, origen, a.volver)

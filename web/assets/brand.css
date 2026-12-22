@@ -154,3 +154,23 @@ button, select, input, textarea { font: inherit; color: inherit; }
 [data-pulsa]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .report .beta-tag { color: #8a6d00; border-color: #8a6d00; }
 @media (max-width: 1180px) { .brand small { display: none; } .nav-links a { white-space: nowrap; padding-inline: 9px; } .nav-links { gap: 2px; } }
+
+/* Mapa de dominio por zonas (common.js: pintarZonas) */
+.zonas { position: relative; width: 100%; max-width: 760px; margin: 10px 0; border-radius: 10px; overflow: hidden; }
+.zonas canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.zonas-g { position: absolute; inset: 0; display: grid; grid-template: repeat(3, 1fr) / repeat(6, 1fr); gap: 1px; }
+.zona { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: #fff; font: 600 13px/1.25 var(--sans); text-decoration: none; text-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
+.zona b { font-size: 11px; }
+.zona.vacia { background: repeating-linear-gradient(135deg, rgba(0, 0, 0, .28) 0 4px, transparent 4px 9px); }
+button.zona, a.zona { cursor: pointer; }
+button.zona:hover, a.zona:hover { outline: 2px solid #fff; outline-offset: -2px; }
+.zona:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.zonas.papel .zona { color: #17211c; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.zonas.papel a.zona:hover, .zonas.papel a.zona:focus-visible { outline-color: #17211c; }
+.zonas.papel .zona.vacia { background: repeating-linear-gradient(135deg, rgba(30, 60, 45, .16) 0 3px, transparent 3px 8px); }
+.zonas.mini .zona { font-size: 9px; } .zonas.mini .zona b { display: none; }
+.zonas-tramos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.zonas-tramos[hidden] { display: none; }
+.zonas-tramos figure { margin: 0; break-inside: avoid; } .zonas-tramos figcaption { font-size: 12px; }
+@media (max-width: 480px) { .zona { font-size: 11px; } .zona b { font-size: 9px; } }

@@ -1537,6 +1537,32 @@ function possessionStats(fa, fb) {
   return { pct: possShown(tot / (fb - fa + 1), teamsDoubtful(d.meta, state.match)) ? (100 * pa) / tot : null, assigned: tot, frames: fb - fa + 1 };
 }
 
+/** Mapa de dominio por zonas (common.js: pintarZonas) del tramo elegido arriba o de 15 en 15 minutos. */
+function drawZonas(clave, esp) {
+  const sel = $("zonasTramo"), ts = state.tramos15 ||= tramos15(state.n, state.fps);
+  if (ts.length && !sel.options.length) {
+    sel.innerHTML = `<option value="">Tramo elegido arriba</option>` + ts.map((x, i) => `<option value="${i}">${x.txt}</option>`).join("");
+    sel.hidden = false;
+    sel.onchange = () => drawOverview();
+  }
+  const x = sel.value === "" ? null : ts[+sel.value], id = (x ? `t${sel.value}` : clave) + JSON.stringify(state.match.teams || {});
+  if (state.zonas?.id === id) return;
+  const e = x ? spaceRow(state.data, state.match, x.fa, x.fb) : esp, hay = !!e?.zonas.some(Boolean);
+  state.zonas = { id, e, turno: {} };
+  $("zonasBox").hidden = !hay && !(ts.length && !teamsDoubtful(state.data.meta, state.match));
+  $("zonasMapa").hidden = !hay;
+  $("zonasPie").textContent = hay ? "" : "En este tramo no hay datos suficientes para el mapa.";
+  if (!hay) return;
+  pintarZonas($("zonasMapa"), e.zonas, state.match);
+  $("zonasMapa").querySelectorAll("button.zona").forEach((b) => (b.onclick = () => {
+    const i = +b.dataset.z, z = e.zonas[i], fs = zonaDe(z).k === "A" ? z.masA : z.masB, n = (state.zonas.turno[i] ?? -1) + 1;
+    state.zonas.turno[i] = n;
+    const f = fs[n % fs.length];                          // cada pulsación, el siguiente momento
+    seekFrame(Math.round(f - 2 * state.fps)); video.play().catch(() => {});
+    $("zonasPie").textContent = `Momento ${(n % fs.length) + 1} de ${fs.length}, en ${mmss(f / state.fps)}.`;
+  }));
+}
+
 function drawOverview() {
   const [fa, fb] = windowFrames();
   const { pct: A, assigned, frames } = possessionStats(fa, fb);
@@ -1599,6 +1625,7 @@ function drawOverview() {
   state.espacio = { clave, v: esp };
   if (esp) rows.push(["Espacio", esp.A, esp.B, 0, " %"]);
   $("spaceNote").hidden = !esp; $("spaceNote").textContent = esp?.note || "";
+  drawZonas(clave, esp);
   // como en el informe: la forma sale solo de los fotogramas con ≥ 3 jugadores de campo a la vista
   const forma = ta.width != null || tb.width != null;
   $("shapeNote").hidden = !forma;
@@ -1932,17 +1959,27 @@ function showCalibWarning(c) {
   const g = state.data.meta.calibration_gate;
   const share = validShare(state.data.meta);
   const partial = share != null && share < 0.85;
-  if ((!c || !["mala", "dudosa"].includes(c.label)) && !partial) { el.hidden = true; return; }
+  const falta = state.data.meta.calibration?.next_mark;            // zona del campo sin ninguna imagen marcada
+  const floja = c && ["mala", "dudosa"].includes(c.label);
+  if (!floja && !partial && falta == null) { el.hidden = true; return; }
   const pct = Math.round(100 * (c?.score || 0));
   el.className = `calib-warn ${c?.label === "mala" || (share != null && share < 0.5) ? "bad" : ""}`;
-  const what = partial
+  const alAzar = c?.label === "mala" && c.advantage != null;      // encaja como un campo puesto al azar: ni el % de vídeo válido vale
+  const what = alAzar
+    ? `<b>El campo no está bien situado en este vídeo.</b> Las líneas dibujadas coinciden con las del césped casi como si se hubieran puesto al azar. No te fíes de las posiciones, distancias, velocidades ni fases hasta calibrarlo.`
+    : partial
     ? `<b>El campo solo está bien situado en el ${Math.round(100 * share)} % del vídeo.</b> En el resto no se muestran posiciones ni se cuentan métricas (mejor un hueco que un dato falso).`
+    : !floja
+    ? `<b>Falta marcar un lado del campo.</b> Ahí la posición de los jugadores es menos fiable que en el resto.`
+    : c.advantage != null
+    ? `<b>La calibración del campo parece ${c.label}</b>: algunas líneas, el círculo o las áreas no caen donde están pintados. Las posiciones, distancias, velocidades y fases pueden no ser fiables.`
     : `<b>La calibración del campo parece ${c.label}</b>: solo el ${pct} % de las líneas proyectadas coincide con las del césped. Las posiciones, distancias, velocidades y fases pueden no ser fiables.`;
   const tip = share != null && share < 0.3
     ? " Si casi no se ven líneas (cámara baja o muy cerca del juego), marcar puntos no basta: para el próximo partido graba desde un punto alto (grada o trípode de 4–6 m) con media parte del campo a la vista."
     : "";
+  const proponer = [...new Set([...(falta != null ? [falta] : []), ...(c?.worst || [])])];
   el.innerHTML = `<span>${what} Marca unos puntos en los fotogramas que se proponen para mejorarla.${tip}</span>
-    <a class="btn sm primary" href="calibrar.html?id=${encodeURIComponent(state.id)}${c?.worst?.length ? `&frames=${c.worst.join(",")}` : ""}">Calibrar el campo</a>`;
+    <a class="btn sm primary" href="calibrar.html?id=${encodeURIComponent(state.id)}${proponer.length ? `&frames=${proponer.join(",")}` : ""}">Calibrar el campo</a>`;
   el.hidden = false;
 }
 
@@ -1951,8 +1988,12 @@ function showCifrasWarning() {
   const el = $("cifrasWarn"), d = state.data, eq = d.summary?.teams || {};
   const afectado = (d.meta.frame_stride || 1) > 1 && d.meta.frames > 60 * d.meta.fps && d.tracks.length > 10
     && ["A", "B"].every((t) => eq[t]?.distance_km === 0 && !eq[t]?.possession_pct);
-  if (!afectado || state.match.status !== "ready") { el.hidden = true; return; }
-  el.innerHTML = `<span><b>Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.</b> Se arregla sin volver a analizar el vídeo: tarda unos minutos.</span>
+  // antes del suavizado 2, el temblor de una cámara baja se sumaba como metros corridos (research/suavizado)
+  const antiguo = !(d.meta.position_smoothing >= 2) && ["A", "B"].some((t) => eq[t]?.distance_km > 0);
+  if (!(afectado || antiguo) || state.match.status !== "ready") { el.hidden = true; return; }
+  el.classList.toggle("bad", afectado);
+  el.innerHTML = `<span>${afectado ? "<b>Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.</b> Se arregla sin volver a analizar el vídeo: tarda unos minutos."
+      : "<b>Ahora Pizarra mide mejor las distancias y las velocidades.</b> En este partido pueden salir de más, sobre todo si la cámara estaba baja. Se rehacen en unos minutos, sin volver a analizar el vídeo."}</span>
     <button class="btn sm primary" id="cifrasBtn">Actualizar cifras</button>`;
   el.hidden = false;
   $("cifrasBtn").onclick = async () => {
@@ -1976,10 +2017,13 @@ function processSummary(m) {
   const out = [];
   const cal = m.calibration?.method;
   out.push(cal === "pnlcalib_keyframes" ? `calibración automática por fotogramas clave (${fmt(100 * (m.calibration.coverage || 0))} % del vídeo)`
+    : cal === "marcas" ? `calibración con ${m.calibration.anchors} imágenes marcadas y las líneas del césped (cámara que gira sin cambiar de sitio)`
     : m.fixed_camera ? "calibración manual de cámara fija" : "calibración por puntos del campo");
+  if (m.calibration?.pitch) out.push(`medidas del campo sacadas del vídeo: ${fmt(m.calibration.pitch.length, 1)} × ${fmt(m.calibration.pitch.width, 1)} m`);
   if (validShare(m) != null) out.push(`control automático de calibración superado en el ${Math.round(100 * validShare(m))} % del vídeo (el resto, sin datos)`);
   if (m.camera_position?.fixed) out.push(`cámara fija localizada (se descartan los fotogramas cuya calibración la pone en otro sitio)`);
-  if (m.calibration_check?.score != null) out.push(`calibración ${m.calibration_check.label} (${Math.round(100 * m.calibration_check.score)} % de líneas coincidentes)`);
+  if (m.calibration_check?.advantage != null) out.push(`calibración ${m.calibration_check.label} (encaje con las líneas: ${Math.round(100 * m.calibration_check.advantage)} de 100, donde 0 es como al azar)`);
+  else if (m.calibration_check?.score != null) out.push(`calibración ${m.calibration_check.label} (${Math.round(100 * m.calibration_check.score)} % de líneas coincidentes)`);
   out.push((m.frame_stride || 1) > 1 ? `se analiza 1 de cada ${m.frame_stride} fotogramas` : "se analizan todos los fotogramas");
   if (m.stitching) out.push("tramos de jugadores unidos");
   if (m.reid) out.push(`re-identificación (${fmt(m.reid.clean?.dropped || 0)} personas fuera del campo quitadas, ${fmt(m.reid.link?.links || 0)} uniones)`);

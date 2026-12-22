@@ -501,8 +501,43 @@ const shapeNote = (nameA, shareA, nameB, shareB) =>
 
 /** Fila «Espacio» de las comparativas y su explicación; null si no se puede calcular (espacio.js). */
 function spaceRow(d, match, fa, fb) {
-  const e = teamsDoubtful(d.meta, match) ? null : Espacio.media(d, fa, fb, { L: PITCH.L, W: PITCH.W, inv: homInv });
-  return e && { A: e.A, B: e.B, note: `Espacio (beta): a qué parte del campo llegaría antes cada equipo. Media ${possessionNote(e.parte)}, solo lo que ve la cámara.` };
+  const e = teamsDoubtful(d.meta, match) ? null : Espacio.media(d, fa, fb, { L: PITCH.L, W: PITCH.W, inv: homInv, descanso: d.roles?.halftime_frame ?? null });
+  return e && { A: e.A, B: e.B, parte: e.parte, zonas: e.zonas, note: `Espacio (beta): a qué parte del campo llegaría antes cada equipo. Media ${possessionNote(e.parte)}, solo lo que ve la cámara.` };
+}
+
+/** Quién domina una zona. Con vídeo, cada zona falla unos 6 puntos (hasta 18, tools/medir_espacio.py): por debajo de 60 % es
+ *  «igualada» y la cifra va de 5 en 5. */
+function zonaDe(z) {
+  if (!z) return null;
+  const x = Math.max(z.A, 100 - z.A), pct = 5 * Math.round(x / 5);
+  return { k: x < 60 ? null : z.A >= 50 ? "A" : "B", pct };
+}
+const hexConAlfa = (h, a) => h + Math.round(255 * a).toString(16).padStart(2, "0");
+/** Mapa de dominio: el campo en 18 zonas. enlace(f): dirección del vídeo en ese fotograma (informe); sin él, botones (análisis). */
+function pintarZonas(el, zonas, match, { papel = false, mini = false, enlace = null } = {}) {
+  const tr = window.t || String, info = { A: teamInfo(match, "A"), B: teamInfo(match, "B") };
+  el.classList.add("zonas"); el.classList.toggle("papel", papel); el.classList.toggle("mini", mini);
+  el.innerHTML = `<canvas aria-hidden="true"></canvas><div class="zonas-g">${zonas.map((z, i) => {
+    const q = zonaDe(z), t = q?.k && info[q.k], ms = q?.k && z[q.k === "A" ? "masA" : "masB"];
+    const donde = tr("Zona {0}").replace("{0}", i + 1);
+    const txt = !q ? tr("sin datos suficientes") : t ? `${esc(t.name)} ${q.pct} %` : tr("igualada");
+    const fondo = t ? "background:" + hexConAlfa(papel ? t.ink : t.ui, Math.min(0.8, 0.25 + 0.015 * (q.pct - 55))) : "";
+    const dentro = !q ? "" : t ? `<b>${esc(t.short)}</b><span>${q.pct} %</span>` : `<span>=</span>`;
+    const at = `class="zona${q ? "" : " vacia"}" style="${fondo}" title="${donde}: ${txt}" aria-label="${donde}: ${txt}"`;
+    return ms?.length && !mini ? (enlace ? `<a ${at} href="${enlace(ms[0])}">${dentro}</a>` : `<button type="button" ${at} data-z="${i}">${dentro}</button>`)
+      : `<div role="img" ${at}>${dentro}</div>`;
+  }).join("")}</div>`;
+  const c = el.querySelector("canvas"); c.width = 1050; c.height = Math.round(1050 * PITCH.W / PITCH.L);
+  el.style.aspectRatio = `${PITCH.L} / ${PITCH.W}`;
+  drawPitch(c.getContext("2d"), 0, 0, c.width, c.height, papel ? { theme: "light" } : { dim: true });
+}
+/** Tramos de 15 min de vídeo; ninguno si el vídeo no llega a 20 min (el resto corto se une al último). */
+function tramos15(n, fps) {
+  const min = n / fps / 60;
+  if (min < 20) return [];
+  const k = Math.max(2, Math.round(min / 15));
+  return Array.from({ length: k }, (_, i) => ({ fa: Math.round(i * 900 * fps), fb: i === k - 1 ? n - 1 : Math.round((i + 1) * 900 * fps) - 1,
+    txt: `${i * 15}–${i === k - 1 ? Math.round(min) : (i + 1) * 15} min` }));
 }
 
 // ---------- fiabilidad de cada cifra (regla del producto: ninguna cifra sin su fiabilidad) ----------
