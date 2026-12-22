@@ -85,6 +85,11 @@
           <button class="btn primary" id="applyBtn">Aplicar calibración</button>
         </div>
         <div class="status small" id="status"></div>
+        <figure id="plano" hidden style="margin:12px 0 0">
+          <h3 aria-level="2">Así ve Pizarra el campo</h3>
+          <img id="planoImg" alt="Campo visto desde arriba con las líneas encontradas en el vídeo" style="width:100%;border-radius:6px;display:block">
+          <figcaption class="muted small">En blanco, las líneas encontradas en todo el vídeo; en azul, el campo; en rojo, la cámara. Si lo blanco cae sobre lo azul, está bien situado. <span id="planoMedidas"></span></figcaption>
+        </figure>
         <div id="preview" hidden>
           <h3 aria-level="2">Vista previa</h3>
           <p class="muted small">La calibración actual sobre tres momentos del vídeo donde no marcaste puntos. Si las líneas verdes no caen sobre las blancas, marca puntos cerca de ese momento (clic en la imagen para ir).</p>

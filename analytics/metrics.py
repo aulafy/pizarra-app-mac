@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy.signal import savgol_filter
 
+from .suavizado import anota, suaviza
 from .pipeline import GOALKEEPER, PLAYER, REFEREE, ROLE_NAMES
 
 HI_KMH = 19.8
@@ -142,14 +143,16 @@ def _pick_smoothing(H_flow: dict, H_sg: dict, meta: dict, pitch, n: int = 24, fl
     return ("camera_flow" if sc["camera_flow"] >= sc["savgol"] - tol else "savgol"), sc
 
 
-def reproject(df: pd.DataFrame, Hs: dict[int, np.ndarray], xcol: str, ycol: str) -> pd.DataFrame:
+def reproject(df: pd.DataFrame, Hs: dict[int, np.ndarray], xcol: str, ycol: str, recta=None) -> pd.DataFrame:
+    """`recta`: función que quita a los píxeles la curvatura de la lente antes de aplicar la homografía."""
     df = df.copy()
     xs, ys = np.full(len(df), np.nan), np.full(len(df), np.nan)
     for f, idx in df.groupby("frame").indices.items():
         H = Hs.get(int(f))
         if H is None:
             continue
-        pts = df[[xcol, ycol]].to_numpy(np.float32)[idx].reshape(-1, 1, 2)
+        pts = df[[xcol, ycol]].to_numpy(np.float32)[idx]
+        pts = (pts if recta is None else recta(pts).astype(np.float32)).reshape(-1, 1, 2)
         p = cv2.perspectiveTransform(pts, H).reshape(-1, 2)
         xs[idx], ys[idx] = p[:, 0], p[:, 1]
     df["x"], df["y"] = xs, ys
@@ -260,7 +263,8 @@ def smooth_track(df: pd.DataFrame, fps: float, stride: int = 1) -> pd.DataFrame:
     """Rellena huecos cortos, suaviza x/y y calcula velocidad (km/h). `stride`: se analizó 1 de cada N fotogramas."""
     df = df.sort_values("frame")
     full = pd.DataFrame({"frame": np.arange(df["frame"].min(), df["frame"].max() + 1)})
-    df = full.merge(df[["frame", "x", "y"]], on="frame", how="left")
+    cov = [c for c in ("cxx", "cyy", "cxy") if c in df]      # incertidumbre de cada posición (analytics/suavizado.py)
+    df = full.merge(df.drop_duplicates("frame")[["frame", "x", "y", *cov]], on="frame", how="left")
     df["estimated"] = _missed(np.isfinite(df[["x", "y"]].to_numpy(float)).all(axis=1), stride)
     df[["x", "y"]] = _fill_pairs(df[["x", "y"]], MAX_GAP_FRAMES)
     df = df.dropna(subset=["x", "y"])
@@ -273,7 +277,10 @@ def smooth_track(df: pd.DataFrame, fps: float, stride: int = 1) -> pd.DataFrame:
     win = max(5, int(round(fps * 1.0)) | 1)  # ~1 s, impar (similar al filtrado de los GPS)
     for _, s in df.groupby(seg):
         s = s.copy()
-        if len(s) >= win:
+        if cov and s["cxx"].notna().sum() >= 2:
+            seen = s["cxx"].notna().to_numpy()               # lo rellenado no es una observación
+            s[["x", "y"]] = suaviza(np.where(seen[:, None], s[["x", "y"]].to_numpy(float), np.nan), s[cov].to_numpy(float), fps)
+        elif len(s) >= win:
             s["x"] = savgol_filter(s["x"], win, 2)
             s["y"] = savgol_filter(s["y"], win, 2)
         if len(s) >= 2:
@@ -290,7 +297,7 @@ def smooth_track(df: pd.DataFrame, fps: float, stride: int = 1) -> pd.DataFrame:
         else:
             s["speed_kmh"] = np.nan
         out.append(s)
-    df = pd.concat(out)
+    df = pd.concat(out).drop(columns=cov)
     df.loc[df["speed_kmh"] > MAX_KMH, "speed_kmh"] = np.nan
     # El paso hasta la primera observación tras el hueco también parte de una estimación.
     df.loc[df["estimated"] | df["estimated"].shift(fill_value=False), "speed_kmh"] = np.nan
@@ -663,6 +670,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     partes.poner(meta)
     Hs: dict[int, np.ndarray] = {}
     flow = None
+    recta = Hs_exactas = None                            # lente curva (analytics/marcas.py): píxeles rectos y sus homografías
     if meta.get("fixed_camera"):
         # Cámara fija calibrada con modelo completo (distorsión incluida): misma cámara en todos los frames.
         from .fixedcal import FixedCamera
@@ -690,6 +698,12 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
         Hs = {int(r[0]): np.array(r[1:], float).reshape(3, 3)
               for r in homs[["frame"] + [f"h{i}" for i in range(9)]].to_numpy()}
         meta["calibration_smoothing"] = "marcas"
+        lente = (meta.get("calibration") or {}).get("lens")
+        if lente:
+            from .marcas import endereza_px, para_dibujar
+            iw, ih = float(meta.get("width", 1920)), float(meta.get("height", 1080))
+            recta, Hs_exactas = (lambda p: endereza_px(p, lente, iw, ih)), Hs
+            Hs = para_dibujar(Hs, lente, iw, ih, pitch)      # lo que se dibuja y se comprueba va sobre el vídeo tal cual
         if meta.get("camera_flow"):
             from .stabilize import load as _load_flow
             flow = _load_flow(Path(meta["camera_flow"]))
@@ -781,8 +795,10 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
                 binfo = dict(binfo, main_camera=[round(float(v), 1) for v in C0], other_camera_share=round(float(other), 3))
             meta["broadcast"] = dict(binfo, cuts_per_min=round(cuts / minutes, 2))
     if not meta.get("fixed_camera") and homs is not None and len(homs):
-        dets = reproject(dets, Hs, "foot_x_px", "foot_y_px")
-        ball_raw = reproject(ball_raw, Hs, "x_px", "y_px")
+        def exactas():
+            return Hs if Hs_exactas is None else {f: H for f, H in Hs_exactas.items() if f in Hs}
+        dets = reproject(dets, exactas(), "foot_x_px", "foot_y_px", recta)
+        ball_raw = reproject(ball_raw, exactas(), "x_px", "y_px", recta)
         # los jugadores delatan calibraciones que encajan con las líneas pero están mal (issue #4): fuera esos fotogramas
         if meta.get("plausibility_gate", True) and Hs:
             from .calib_gate import plausibility
@@ -790,8 +806,8 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
             meta["calibration_plausibility"] = pinfo
             if bad:
                 Hs = {f: H for f, H in Hs.items() if f not in bad}
-                dets = reproject(dets, Hs, "foot_x_px", "foot_y_px")
-                ball_raw = reproject(ball_raw, Hs, "x_px", "y_px")
+                dets = reproject(dets, exactas(), "foot_x_px", "foot_y_px", recta)
+                ball_raw = reproject(ball_raw, exactas(), "x_px", "y_px", recta)
     if Hs:
         # Fuera del campo con la calibración definitiva (público, banquillo) -> fuera
         off = (dets["x"] < -4) | (dets["x"] > pitch.length + 4) | (dets["y"] < -4) | (dets["y"] > pitch.width + 4)
@@ -800,6 +816,9 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     info = assign_roles_and_teams(dets, half_x=pitch.half, length=pitch.length, width=pitch.width,
                                   colors=meta.get("track_lab"), report=meta["referee_check"])
 
+    if Hs and {"foot_x_px", "foot_y_px"} <= set(dets.columns):
+        meta["position_smoothing"] = 2                       # 2 = con la incertidumbre de cada píxel (analytics/suavizado.py)
+        dets = anota(dets, Hs if recta is None else {f: H for f, H in Hs_exactas.items() if f in Hs}, float(meta.get("width") or 1920), recta)
     # Los suavizados e interpolaciones no pueden atravesar intervalos sin calibración.
     valid_frames = set(Hs)
     runs = {}

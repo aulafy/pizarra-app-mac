@@ -30,7 +30,9 @@ UMBRAL_CONF = 0.3
 def angulo(a, b, c) -> np.ndarray:
     """Ángulo en b (grados) entre b→a y b→c, vectorizado sobre el primer eje."""
     v1, v2 = a - b, c - b
-    cos = np.sum(v1 * v2, -1) / (np.linalg.norm(v1, axis=-1) * np.linalg.norm(v2, axis=-1) + 1e-9)
+    n = np.linalg.norm(v1, axis=-1) * np.linalg.norm(v2, axis=-1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cos = np.where(n > 1e-6, np.sum(v1 * v2, -1) / np.where(n > 1e-6, n, 1.0), np.nan)   # dos puntos iguales: sin ángulo
     return np.degrees(np.arccos(np.clip(cos, -1, 1)))
 
 
@@ -65,7 +67,7 @@ def suavizar(pts: np.ndarray, conf: np.ndarray, fps: float, hueco_max_s: float =
     out = np.full_like(P, np.nan)
     for k in range(P.shape[1]):
         ok = ~np.isnan(P[:, k, 0])
-        if ok.sum() < ventana:
+        if ok.sum() < min(ventana, 3):                                    # tramo corto: basta con 3 muestras
             continue
         # huecos: interpolar solo si son cortos
         hueco = ~ok
@@ -103,13 +105,13 @@ def _serie_suave(x: np.ndarray, fps: float) -> np.ndarray:
 
 
 # ---------------------------------------------------------------- vista de la cámara
-def estimar_vista(P: np.ndarray) -> np.ndarray:
+def estimar_vista(P: np.ndarray, fps: float = 25.0) -> np.ndarray:
     """Cociente anchura de hombros+caderas / altura del tronco: ≈0 de perfil, ≥0,5 de frente o de espaldas.
     Devuelve por fotograma 'lateral', 'oblicua' o 'frontal'."""
     anch = (np.abs(P[:, 5, 0] - P[:, 6, 0]) + np.abs(P[:, 11, 0] - P[:, 12, 0])) / 2
     alto = np.linalg.norm(P[:, CUELLO] - P[:, PELVIS], axis=1)
-    r = _serie_suave(anch / (alto + 1e-9), 25)
-    vista = np.where(r < 0.25, "lateral", np.where(r > 0.45, "frontal", "oblicua"))
+    r = _serie_suave(anch / (alto + 1e-9), fps)
+    vista = np.where(r < 0.25, "lateral", np.where(r > 0.45, "frontal", "oblicua")).astype(object)   # sin truncar «desconocida»
     vista[np.isnan(r)] = "desconocida"
     return vista
 
@@ -125,7 +127,7 @@ def angulos(P: np.ndarray, fps: float) -> dict[str, np.ndarray]:
         pie = P[:, DEDO[l]] - P[:, TALON[l]]
         s[f"tobillo_{l}"] = 90 - angulo(P[:, ROD[l]], P[:, TOB[l]], P[:, TOB[l]] + pie)
     # Dirección de avance: signo de la velocidad horizontal mediana de la pelvis (con cámara fija o que acompaña).
-    vx = np.gradient(P[:, PELVIS, 0])
+    vx = np.gradient(P[:, PELVIS, 0]) if len(P) > 1 else np.zeros(len(P))
     direccion = np.sign(np.nanmedian(vx)) or 1.0
     tr = P[:, CUELLO] - P[:, PELVIS]
     s["tronco"] = np.degrees(np.arctan2(tr[:, 0] * direccion, -tr[:, 1]))
@@ -216,7 +218,7 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
     pts_c, conf_c, n_cambios = corregir_cambios_lado(pts, conf)
     P, interp = suavizar(pts_c, conf_c, fps)
     altura = cajas[:, 3] - cajas[:, 1]
-    vista = estimar_vista(P)
+    vista = estimar_vista(P, fps)
     ang = angulos(P, fps)
     apoyos = detectar_apoyos(P, altura, fps)
     P_dibujo = corregir_contacto_pie(P, apoyos)
@@ -230,7 +232,7 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
         confs[f"rodilla_{l}"] = conf_art([CAD[l], ROD[l], TOB[l]])
         confs[f"cadera_{l}"] = conf_art([HOM[l], CAD[l], ROD[l]])
         confs[f"tobillo_{l}"] = conf_art([ROD[l], TOB[l], TALON[l], DEDO[l]])
-        confs[f"valgo_{l}"] = confs[f"rodilla_{l}"]
+        confs[f"valgo_{l}"] = conf_art([CAD[l], ROD[l], TOB[l], CAD["d" if l == "i" else "i"]])   # el signo usa la otra cadera
     confs["tronco"] = conf_art([5, 6, 11, 12, 18, 19])
 
     lateral = np.isin(vista, ["lateral", "oblicua"])
@@ -245,7 +247,7 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
             if a == 0 or b >= T:                                          # cortado por el borde del tramo
                 continue
             r = ang[f"rodilla_{l}"][a:b]
-            v = ang[f"valgo_{l}"][a:b]
+            v = np.where(frontal[a:b], ang[f"valgo_{l}"][a:b], np.nan)       # máximo frontal: solo fotogramas de frente
             filas.append(dict(
                 inicio_s=round(a / fps, 3), fin_s=round(b / fps, 3), contacto_ms=round((b - a) / fps * 1000),
                 rodilla_contacto=float(r[0]) if len(r) else np.nan,
@@ -259,6 +261,9 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
         x = [f[campo] for f in por_pie[l] if not np.isnan(f[campo])]
         return float(np.median(x)) if x else float("nan")
 
+    def n_val(l, campo):                                                  # apoyos con ese dato medido de verdad
+        return sum(not np.isnan(f[campo]) for f in por_pie[l])
+
     def media_serie(nombre, mascara):
         x = ang[nombre][mascara]
         return float(np.nanmean(x)) if np.any(~np.isnan(x)) else float("nan")
@@ -270,12 +275,13 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
                                     ("Ángulo frontal de rodilla máx. en apoyo", "valgo_max", "°")]:
         i, d = med("i", campo), med("d", campo)
         filas_asim.append(dict(metrica=etiqueta, unidad=unidad, izquierda=i, derecha=d, asimetria=indice_asimetria(i, d),
-                               n_i=len(por_pie["i"]), n_d=len(por_pie["d"])))
+                               n_i=n_val("i", campo), n_d=n_val("d", campo)))
     for etiqueta, base in [("Flexión de cadera media (vista lateral)", "cadera"),
                            ("Flexión de rodilla media (vista lateral)", "rodilla")]:
         i, d = media_serie(f"{base}_i", lateral), media_serie(f"{base}_d", lateral)
         filas_asim.append(dict(metrica=etiqueta, unidad="°", izquierda=i, derecha=d, asimetria=indice_asimetria(i, d),
-                               n_i=int(lateral.sum()), n_d=int(lateral.sum())))
+                               n_i=int((lateral & ~np.isnan(ang[f"{base}_i"])).sum()),
+                               n_d=int((lateral & ~np.isnan(ang[f"{base}_d"])).sum())))
 
     contactos = sorted([a for l in "id" for (a, _) in apoyos[l] if a > 0])
     cadencia = float("nan")
@@ -301,8 +307,10 @@ def analizar(pts: np.ndarray, conf: np.ndarray, cajas: np.ndarray, fps: float) -
     if contactos and min(len(por_pie["i"]), len(por_pie["d"])) < 3:
         avisos.append(f"Pocos apoyos completos ({len(por_pie['i'])} izq., {len(por_pie['d'])} der.): la asimetría de los apoyos es muy "
                       "inestable; usa un clip más largo con carrera continua.")
-    if not contactos:
+    if not contactos and not any(apoyos[l] for l in "id"):
         avisos.append("No se detectaron apoyos: no hay cadencia ni tiempos de contacto.")
+    elif not contactos:
+        avisos.append("Los pies no despegan en todo el tramo: no hay cadencia ni tiempos de contacto.")
 
     from .fases import aterrizajes, golpeos                                # import local: fases importa este módulo
     gestos = golpeos(P, ang, apoyos, vista, altura, fps) + aterrizajes(P, ang, apoyos, vista, altura, fps)

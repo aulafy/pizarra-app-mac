@@ -18,12 +18,15 @@ ANCHO, ALTO, CENTRO, PASO, MARGEN = 1920, 1080, (52.5, 34.0), 10, 5
 JS = r"""const E=require(process.argv[3]), c=JSON.parse(require("fs").readFileSync(process.argv[2]));
 const inv=([a,b,c,d,e,f,g,h,i])=>{const A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,D=a*A+b*B+c*C;return [A,-(b*i-c*h),b*f-c*e,B,a*i-c*g,-(a*f-c*d),C,-(a*h-b*g),a*e-b*d].map(v=>v/D)};
 const D={L:105,W:68}, med=(a,q=.5)=>a.slice().sort((x,y)=>x-y)[Math.floor(q*(a.length-1))];
-for(const v of [...new Set(c.map(x=>x.var))]){ const err=[],acu=[]; let total=0, me=0, mr=0;
+for(const v of [...new Set(c.map(x=>x.var))]){ const err=[],acu=[],zo=Array.from({length:18},()=>[0,0,0]); let total=0, me=0, mr=0;
  for(const k of c.filter(x=>x.var===v)){ total++;
   const e=E.calcular(k.est,{...D,visto:E.enPlano(k.H,inv(k.H),1920,1080)}), r=E.calcular(k.real,{...D,visto:E.enPlano(k.Hr,inv(k.Hr),1920,1080)});
   if(!e||!r) continue; err.push(Math.abs(e.A-r.A)); me+=e.A; mr+=r.A; let m=0,b=0;
+  const ze=E.porZonas(e), zr=E.porZonas(r); ze.forEach((q,i)=>{ if(q!=null&&zr[i]!=null){ zo[i][0]+=q; zo[i][1]+=zr[i]; zo[i][2]++; } });
   e.p.forEach((q,i)=>{const z=r.p[i]; if(!isNaN(q)&&!isNaN(z)){m++; b+=(q>=.5)===(z>=.5)}}); if(m) acu.push(b/m*100); }
- console.log(`${v}: error del reparto ${med(err).toFixed(1)} puntos (p90 ${med(err,.9).toFixed(1)}) · zonas bien asignadas ${med(acu).toFixed(1)} % · media del minuto ${(me/err.length).toFixed(1)} % (real ${(mr/err.length).toFixed(1)} %) · ${err.length} de ${total} instantes`); }
+ console.log(`${v}: error del reparto ${med(err).toFixed(1)} puntos (p90 ${med(err,.9).toFixed(1)}) · zonas bien asignadas ${med(acu).toFixed(1)} % · media del minuto ${(me/err.length).toFixed(1)} % (real ${(mr/err.length).toFixed(1)} %) · ${err.length} de ${total} instantes`);
+ const z=zo.filter(x=>x[2]>=10&&x[2]/total>=.1).map(([a,b,n])=>[100*a/n,100*b/n]), dz=z.map(([a,b])=>Math.abs(a-b)), claras=z.filter(([,b])=>Math.abs(b-50)>=10);
+ if(z.length) console.log(`   mapa por zonas (media del minuto): ${z.length} de 18 con dato · error mediano ${med(dz).toFixed(1)} puntos (máx. ${Math.max(...dz).toFixed(1)}) · mismo dominador ${claras.filter(([a,b])=>(a>=50)===(b>=50)).length} de ${claras.length} zonas claras · sentido contrario enseñado ${z.filter(([a,b])=>Math.abs(a-50)>=10&&(a>=50)!==(b>=50)).length}`); }
 """
 
 

@@ -680,9 +680,10 @@ def kit_hex(bgr: np.ndarray) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _frames_ahead(video: Path, total: int, stride: int, ahead: int = 8):
+def _frames_ahead(video: Path, total: int, stride: int, ahead: int = 8, desde: int = 0):
     """Fotogramas 0, stride, 2·stride… leídos en otro hilo (cola de `ahead`): la lectura no espera al análisis y los
-    fotogramas saltados solo se avanzan (grab), sin convertir la imagen."""
+    fotogramas saltados solo se avanzan (grab), sin convertir la imagen. `desde`: al seguir un análisis cortado, se llega
+    avanzando (saltar en el vídeo no siempre cae en el fotograma exacto)."""
     import queue, threading
     q: queue.Queue = queue.Queue(maxsize=ahead); END = object()
 
@@ -690,7 +691,7 @@ def _frames_ahead(video: Path, total: int, stride: int, ahead: int = 8):
         cap = cv2.VideoCapture(str(video))
         try:
             for f in range(total):
-                if f % stride:
+                if f % stride or f < desde:
                     if not cap.grab():
                         break
                     continue
@@ -726,21 +727,40 @@ def _comprobar_encuadre(video: Path, det, s: Settings, det_kw, info) -> None:
         raise EncuadreCercano(round(n))
 
 
-def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """Devuelve (detecciones de personas, balón por frame, metadatos)."""
+def _avance(carpeta: Path, video: Path, s: Settings):
+    from dataclasses import replace
+    from .avance import Avance, firma
+    aqui = Path(__file__).resolve().parent
+    # todo el código que pasa por el bucle; con otro código o modelo, lo guardado no encaja con lo que falta
+    s = replace(s, comprobar_encuadre=False)
+    return Avance(carpeta, firma(video, repr((s, TEAM_GUARD)), sorted(aqui.glob("*.py")) + sorted((aqui.parent / "models").glob("*"))))
+
+
+def extract(video: Path, s: Settings, avance: Path | None = None) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Devuelve (detecciones de personas, balón por frame, metadatos). `avance`: carpeta donde se guarda por dónde va,
+    para seguir si se corta (analytics/avance.py)."""
     info = sv.VideoInfo.from_video_path(str(video))
     det, pitch, det_kw, pitch_kw, backend = load_models(s)
     t_fit = time.time()
     s = resolve_detectors(s)                              # rfdetr / huella si están instalados
-    if s.comprobar_encuadre:
+    guardado = _avance(avance, video, s) if avance is not None else None
+    previo = guardado.leer() if guardado is not None else None
+    e0, listas0 = previo if previo else ({}, {})
+    if s.comprobar_encuadre and not previo:
         _comprobar_encuadre(video, det, s, det_kw, info)
-    team_clf = fit_team_classifier(video, det, s, det_kw)
+    if previo:                                            # los mismos grupos: volver a aprenderlos podría cambiar A por B
+        team_clf = None
+        if e0["equipos"] is not None:
+            team_clf = TeamClassifier(device=s.device)
+            team_clf.reducer, team_clf.cluster_model = e0["equipos"]
+    else:
+        team_clf = fit_team_classifier(video, det, s, det_kw)
     fit_seconds = time.time() - t_fit
 
     ms_info = None
     if s.multiscale == "auto":                            # ¿fotograma entero además del mosaico? (muestra de 24)
         from dataclasses import replace as _replace
-        ms_info = decide_multiscale(video, det, s, det_kw)
+        ms_info = e0["ms_info"] if previo else decide_multiscale(video, det, s, det_kw)
         s = _replace(s, multiscale="on" if ms_info["on"] else "off")
         print(f"varias escalas: {'sí' if ms_info['on'] else 'no'} {ms_info}", flush=True)
     track_fps = max(1, round(info.fps / s.frame_stride))
@@ -778,8 +798,37 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
     if s.live:
         from .directo import Directo
         directo = Directo(s.live, info.fps, total, s.person_conf)
-    for f, frame in tqdm(_frames_ahead(video, total, s.frame_stride), total=(total + s.frame_stride - 1) // s.frame_stride,
-                         desc="procesando"):
+
+    def estado(siguiente: int) -> dict:
+        """Todo lo que pasa de un fotograma al siguiente. Lo que se añada al bucle tiene que estar aquí (y abajo)."""
+        return dict(siguiente=siguiente, lleva=time.time() - t0, fit_seconds=fit_seconds, ms_info=ms_info,
+                    equipos=None if team_clf is None else (team_clf.reducer, team_clf.cluster_model),
+                    tracker=tracker, hom={k: getattr(hom, k) for k in ("H", "age", "n_points", "raw")},
+                    camara=None if cam_motion is None else (cam_motion.prev, cam_motion.prev_boxes),
+                    id_offset=id_offset, max_id=max_id, segment=segment, prev_hist=prev_hist, hom_ok=hom_ok,
+                    uniones=uniones, team_votes=team_votes, other_cols=other_cols, track_cols=track_cols, cal_n=cal_n,
+                    off_n=off_n, track_v=track_v, track_kit=track_kit)
+    listas = dict(rows=rows, ball_rows=ball_rows, hom_rows=hom_rows, cuts=cuts, flow_rows=flow_rows)
+    desde = 0
+    if previo:
+        desde, fit_seconds, tracker = e0["siguiente"], e0["fit_seconds"], e0["tracker"]
+        t0 = time.time() - e0["lleva"]
+        for k, v in e0["hom"].items():
+            setattr(hom, k, v)
+        if cam_motion is not None:
+            cam_motion.prev, cam_motion.prev_boxes = e0["camara"]
+        id_offset, max_id, segment, prev_hist, hom_ok, uniones = (
+            e0[k] for k in ("id_offset", "max_id", "segment", "prev_hist", "hom_ok", "uniones"))
+        team_votes, other_cols, track_cols, cal_n, off_n, track_v, track_kit = (
+            e0[k] for k in ("team_votes", "other_cols", "track_cols", "cal_n", "off_n", "track_v", "track_kit"))
+        for k, v in listas0.items():
+            listas[k].extend(v)
+        print(f"reanudado en el fotograma {desde} de {total}", flush=True)
+    for f, frame in tqdm(_frames_ahead(video, total, s.frame_stride, desde=desde) if desde < total else (),
+                         total=(total + s.frame_stride - 1) // s.frame_stride,
+                         initial=min(desde, total + s.frame_stride - 1) // s.frame_stride, desc="procesando"):
+        if guardado is not None and guardado.toca():       # antes de tocar nada de este fotograma
+            guardado.guardar(estado(f), listas)
 
         # Corte de cámara
         hist = frame_hist(frame)
@@ -902,6 +951,8 @@ def extract(video: Path, s: Settings) -> tuple[pd.DataFrame, pd.DataFrame, dict]
                 foot_x_px=feet_px[i, 0], foot_y_px=feet_px[i, 1],
                 x=feet_m[i, 0], y=feet_m[i, 1], on_pitch_auto=bool(on[i])))
 
+    if guardado is not None:                               # lo que viene después también puede cortarse: no repetir la detección
+        guardado.guardar(estado(total), listas)
     elapsed = time.time() - t0
     columns = ['frame', 'segment', 'track_id', 'cls', 'conf', 'x1', 'y1', 'x2', 'y2',
                'foot_x_px', 'foot_y_px', 'x', 'y', 'on_pitch_auto']

@@ -37,17 +37,21 @@ def golpeos(P, ang, apoyos, vista, altura, fps, umbral_hs: float = 6.0) -> list[
     T = len(P)
     h = float(np.nanmedian(altura))
     apoyo = _en_apoyo(apoyos, T)
-    vel = {}
+    if T < 5:
+        return []
+    vel, rel = {}, {}
+    gp = np.gradient(P[:, PELVIS], axis=0)
     for l in "id":
         pie = np.nanmean(P[:, [TOB[l], DEDO[l]]], axis=1)
-        vel[l] = np.linalg.norm(np.gradient(pie, axis=0), axis=1) * fps / h
-    # Velocidad relativa a la pelvis: con cámara que acompaña, la del pie respecto al cuerpo es la que importa.
-    vp = np.linalg.norm(np.gradient(P[:, PELVIS], axis=0), axis=1) * fps / h
+        gpie = np.gradient(pie, axis=0)
+        vel[l] = np.linalg.norm(gpie, axis=1) * fps / h
+        # velocidad del pie relativa a la pelvis (resta de vectores): con cámara que acompaña es la que importa
+        rel[l] = np.linalg.norm(gpie - gp, axis=1) * fps / h
     out, ultimo = [], -10 ** 9
     for t in range(2, T - 2):
         for l in "id":
             o = "d" if l == "i" else "i"
-            v = vel[l][t] - vp[t]
+            v = rel[l][t]
             if (np.isnan(v) or v < umbral_hs or vel[l][t] < np.nanmax(vel[l][t - 2:t + 3])
                     or t - ultimo < 0.5 * fps):
                 continue
@@ -95,16 +99,18 @@ def aterrizajes(P, ang, apoyos, vista, altura, fps, vuelo_min_s: float = 0.2) ->
         mitad = (t + u) // 2
         pies_arriba = (pies_y[u] - pies_y[mitad]) / h if not np.isnan(pies_y[[u, mitad]]).any() else 0.0
         if vuelo_min_s <= vuelo <= 1.0 and subida > 0.04 and pies_arriba > 0.05:
-            ini = {l: next((a for a, _ in apoyos[l] if a >= u), None) for l in "id"}
+            # primer apoyo de cada pie en el aterrizaje (hasta 0,3 s después; más tarde ya es otro paso)
+            ini = {l: next((a for a, _ in apoyos[l] if u <= a <= u + 0.3 * fps), None) for l in "id"}
             dif_pies = (abs(ini["i"] - ini["d"]) / fps * 1000) if None not in ini.values() else float("nan")
             b = min(T, u + int(0.6 * fps))
             flex = np.nanmean([ang["rodilla_i"][u:b], ang["rodilla_d"][u:b]], axis=0)
-            tm = u + int(np.nanargmax(flex)) if np.any(~np.isnan(flex)) else u
+            medible = np.any(~np.isnan(flex))
+            tm = u + int(np.nanargmax(flex)) if medible else u
             frontal_ic, frontal_m = vista[u] == "frontal", vista[tm] == "frontal"
             out.append(dict(
-                tipo="aterrizaje", contacto_s=round(u / fps, 3), flexion_max_s=round(tm / fps, 3), t_contacto=u,
-                t_flexion_max=tm, vuelo_ms=round(vuelo * 1000), subida_pelvis_rel=round(float(subida), 3),
-                diferencia_pies_ms=dif_pies, tiempo_a_flexion_max_ms=round((tm - u) / fps * 1000),
+                tipo="aterrizaje", contacto_s=round(u / fps, 3), flexion_max_s=round(tm / fps, 3) if medible else float("nan"), t_contacto=u,
+                t_flexion_max=tm if medible else None, vuelo_ms=round(vuelo * 1000), subida_pelvis_rel=round(float(subida), 3),
+                diferencia_pies_ms=dif_pies, tiempo_a_flexion_max_ms=round((tm - u) / fps * 1000) if medible else float("nan"),
                 rodilla_contacto_i=_v(ang["rodilla_i"], u), rodilla_contacto_d=_v(ang["rodilla_d"], u),
                 rodilla_max_i=_v(ang["rodilla_i"], tm), rodilla_max_d=_v(ang["rodilla_d"], tm),
                 valgo_contacto_i=_v(ang["valgo_i"], u) if frontal_ic else float("nan"),

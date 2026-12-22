@@ -69,6 +69,8 @@ class EstimadorPose:
 
     def __call__(self, img: np.ndarray, caja) -> tuple[np.ndarray, np.ndarray]:
         x1, y1, x2, y2 = caja[:4]
+        if not np.isfinite([x1, y1, x2, y2]).all() or x2 - x1 < 2 or y2 - y1 < 2:   # caja vacía: sin pose
+            return np.full((NK, 2), np.nan, np.float32), np.zeros(NK, np.float32)
         c = np.array([(x1 + x2) / 2, (y1 + y2) / 2], np.float32)
         bw, bh = (x2 - x1) * 1.25, (y2 - y1) * 1.25
         if bw / bh > 192 / 256:                                           # mantener aspecto 3:4
@@ -133,11 +135,23 @@ def poses_de_video(video: Path, inicio: float = 0.0, fin: float | None = None, c
     det = None if cajas_por_fotograma else DetectorPersonas(coreml)
     pose = EstimadorPose(coreml)
     cap = cv2.VideoCapture(str(video))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    fps = float(fps) if fps and np.isfinite(fps) and fps > 0 else 25.0
     cap.set(cv2.CAP_PROP_POS_MSEC, inicio * 1000)
-    n_max = int((fin - inicio) * fps) if fin else 10 ** 9
+    # mismo redondeo que las cajas de analizar.py (round), para que cajas y fotogramas cuadren
+    n_max = max(0, int(round(fin * fps)) - int(round(inicio * fps))) if fin is not None else 10 ** 9
     pts, conf, cajas, frames = [], [], [], []
     previa = np.asarray(caja_inicial, float) if caja_inicial is not None else None
+    perdidos = 0
+    hist_prev, corte_s, difs, desplaz = None, None, [], 0
+    try:
+        return _seguir(cap, det, pose, fps, inicio, n_max, previa, cajas_por_fotograma, cada_det, progreso,
+                       pts, conf, cajas, frames)
+    finally:
+        cap.release()
+
+
+def _seguir(cap, det, pose, fps, inicio, n_max, previa, cajas_por_fotograma, cada_det, progreso, pts, conf, cajas, frames):
     perdidos = 0
     hist_prev, corte_s, difs, desplaz = None, None, [], 0
     for k in range(n_max):
@@ -153,6 +167,8 @@ def poses_de_video(video: Path, inicio: float = 0.0, fin: float | None = None, c
             kc = k - 1 - desplaz                                             # primer fotograma del plano nuevo (índice en las listas)
             if kc < 0.5 * fps:                                               # corte al empezar: arrancar tras él
                 pts[:] = pts[kc:]; conf[:] = conf[kc:]; cajas[:] = cajas[kc:]; frames[:] = frames[kc:]
+                if pts:                                                      # su pose se hizo siguiendo al plano viejo
+                    pts[0] = np.full((NK, 2), np.nan, np.float32); conf[0] = np.zeros(NK, np.float32)
                 previa = None if cajas_por_fotograma is None else previa
                 inicio, n_max, desplaz = inicio + kc / fps, n_max - kc, desplaz + kc
             else:
@@ -194,7 +210,6 @@ def poses_de_video(video: Path, inicio: float = 0.0, fin: float | None = None, c
         pts.append(p); conf.append(c); cajas.append(previa)
         if progreso and k % 50 == 0:
             print(f"  fotograma {k}", flush=True)
-    cap.release()
     h, w = frames[0].shape[:2] if frames else (0, 0)
     return dict(pts=np.array(pts), conf=np.array(conf), cajas=np.array(cajas), fps=fps, w=w, h=h, frames=frames,
                 inicio=inicio, corte_s=corte_s)

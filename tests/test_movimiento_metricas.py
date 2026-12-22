@@ -53,3 +53,12 @@ for l in "id":
         assert abs(f["rodilla_contacto"] - 20) < 8, f
 assert max(r["series"]["rodilla_i"]) > 65
 print("OK")
+
+# revisión de Codex: ángulo con dos puntos iguales, vista «desconocida» sin truncar, un solo fotograma
+from analytics.movimiento import metricas as _M  # noqa: E402
+_a = np.array([[0.0, 0.0]]); assert np.isnan(_M.angulo(_a, _a, np.array([[1.0, 0.0]]))[0])
+_P = np.full((3, 26, 2), np.nan)
+assert list(_M.estimar_vista(_P, 25)) == ["desconocida"] * 3
+_P1 = np.random.default_rng(0).uniform(100, 200, (1, 26, 2))
+assert len(_M.angulos(_P1, 25)["tronco"]) == 1
+print("ok revisión")

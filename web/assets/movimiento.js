@@ -8,9 +8,17 @@ const box = (q.get("box") || "").split(",").map(Number).filter((v) => Number.isF
 renderTopbar("match", [{ text: "Partido", href: `partido.html?id=${encodeURIComponent(mid || "")}` }, { text: "Movimiento (experimental)" }]);
 el("inicio").value = t.toFixed(1);                      // el recuadro del jugador es el de este instante
 el("fin").value = (t + 6).toFixed(1);
-el("jugador").textContent = box.length === 4
-  ? "Jugador: el seleccionado en el partido (su recuadro en el instante elegido)."
-  : "Jugador: la persona más grande al principio del tramo (selecciona uno en el partido para elegirlo).";
+// el recuadro solo vale en el instante en que se eligió: si cambia el inicio, se analiza a la persona más grande
+const conCaja = () => box.length === 4 && Math.abs(parseFloat(el("inicio").value) - t) < 0.3;
+function textoJugador() {
+  el("jugador").textContent = conCaja()
+    ? "Jugador: el seleccionado en el partido (su recuadro en el instante elegido)."
+    : box.length === 4
+      ? "Jugador: la persona más grande al principio del tramo (el seleccionado solo se reconoce si el tramo empieza en su instante)."
+      : "Jugador: la persona más grande al principio del tramo (selecciona uno en el partido para elegirlo).";
+}
+textoJugador();
+el("inicio").addEventListener("input", textoJugador);
 
 function estado(txt, error = false) {
   el("estado").textContent = txt;
@@ -41,11 +49,15 @@ let seguir = false;
 async function refrescar() {
   if (!mid) return;
   const r = await api(`/api/movimiento/${encodeURIComponent(mid)}`).catch(() => null);
-  if (!r) return;
+  if (!r) {                                               // fallo pasajero: se vuelve a preguntar si seguía analizando
+    if (seguir) setTimeout(refrescar, 3000);
+    return;
+  }
   const ul = el("informes");
   ul.innerHTML = r.reports.length ? r.reports.slice().reverse().map((x) => {
     const tr = x.tramo || {};
-    const tramo = tr.inicio_s != null ? `${Number(tr.inicio_s).toFixed(1)}–${Number(tr.fin_s).toFixed(1)} s` : x.name;
+    const tramo = tr.inicio_s != null && tr.fin_s != null ? `${Number(tr.inicio_s).toFixed(1)}–${Number(tr.fin_s).toFixed(1)} s`
+      : tr.inicio_s != null ? `desde ${Number(tr.inicio_s).toFixed(1)} s` : x.name;
     return `<li><a class="btn" href="${esc(x.url)}">Abrir informe</a><span class="mono">${esc(tramo)}</span>`
       + (x.avisos ? `<span class="small muted">${x.avisos} aviso${x.avisos > 1 ? "s" : ""} de calidad</span>` : "") + "</li>";
   }).join("") : '<li class="muted">Ninguno todavía.</li>';
@@ -69,7 +81,7 @@ el("analizar").addEventListener("click", async () => {
   try {
     await api("/api/movimiento", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: mid, start, end, box: box.length === 4 && Math.abs(start - t) < 0.3 ? box : null }),
+      body: JSON.stringify({ id: mid, start, end, box: conCaja() ? box : null }),
     });
     seguir = true;
     estado("Analizando el tramo…");

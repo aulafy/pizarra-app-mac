@@ -19,6 +19,31 @@ here.*
 
 ## Español
 
+### 0.11.0 · en desarrollo (rama principal; todavía sin `Pizarra.dmg`)
+- **Distancias y velocidades más ajustadas:** con la cámara baja, un pequeño temblor del recuadro de un jugador lejano se
+  sumaba como metros corridos. Ahora Pizarra tiene en cuenta cuánto vale un píxel en cada zona del campo. En una prueba
+  con recorridos reales de un partido profesional vistos con una cámara simulada a 3,6 m de altura, el exceso de
+  distancia bajó de entre un 19 y un 48 % a entre un 2 y un 10 %, según el temblor. Aún no está comprobado con GPS en
+  un partido amateur. En los partidos ya analizados, pulsa «Actualizar cifras».
+- **Opciones de pase (experimental):** en «Revisar pases», un minicampo con los compañeros que había al soltar el balón,
+  la probabilidad de que llegara el pase a cada uno y la opción de más valor. Calibrado con 391 pases y pérdidas de 7
+  partidos amateur: AUC 0,81 fuera de muestra. En el informe, «Decisiones con el balón».
+- **Dominio por zonas (beta):** el campo en 18 zonas con el equipo que llega antes a cada una, en el análisis y en el
+  informe; pulsa una zona para ver en el vídeo cuándo se dominó más. En un partido simulado, 6 puntos de error mediano
+  por zona.
+- **Sigue donde iba:** si se va la luz o se cierra Pizarra, el análisis continúa desde el último guardado (cada 5 minutos).
+- **Aviso de campo mal situado:** la nota de calibración cuenta también el círculo y las medialunas y descuenta los
+  aciertos por azar. Algunos partidos que salían como «buena» pasarán a «dudosa» o «mala»: antes el aviso fallaba.
+- **Calibrar marcando 2 o 3 imágenes:** si la cámara gira y hace zoom sin cambiar de sitio, Pizarra reconoce el fondo
+  (árboles, gradas, casas) para saber hacia dónde mira en cada momento, también donde no se ve ninguna línea, y tus
+  marcas y las líneas de todo el vídeo fijan dónde está. Corrige la curvatura de la lente, calcula las medidas del
+  campo, avisa de los puntos que no cuadran y enseña el campo visto desde arriba para que lo compruebes. Probado en
+  10 minutos de un partido amateur: marcando 2 imágenes, el error mediano en una tercera fue de 0,3 a 0,8 m, con puntos
+  sueltos de varios metros en el lado lejano, y se situó el 99 % del vídeo o más (la calibración automática, el 54 %).
+- **Más fiable:** la cola de análisis no se bloquea si falla una limpieza; el análisis del movimiento corrige ángulos,
+  apoyos y la alineación de fotogramas; los dorsales usan la misma regla para cortar y unir tramos.
+- **Fuera:** las herramientas de voz con Breeze (licencia no comercial).
+
 ### 0.10.1 · 22-12-2026
 - **Arreglo importante:** en la 0.10.0, las distancias, las velocidades y la posesión salían vacías o a cero al analizar
   1 de cada 2 fotogramas, que es lo normal. Los partidos ya analizados no hay que repetirlos: al abrirlos sale
@@ -111,12 +136,37 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 
 ## English
 
+### 0.11.0 · in development (main branch; no `Pizarra.dmg` yet)
+- **Closer distances and speeds:** with a low camera, a slight wobble in the box of a far-away player was added up as
+  metres run. Pizarra now takes into account how much a pixel is worth in each part of the pitch. In a test with real
+  player paths from a professional match, seen through a simulated camera 3.6 m high, the excess distance fell from
+  19–48% to 2–10%, depending on the wobble. It has not been checked against GPS in an amateur match yet. For matches
+  you already analysed, press "Update figures".
+- **Pass options (experimental):** in the pass review, a mini pitch with the teammates in view when the ball was
+  released, the chance each pass arrives and the highest-value option. Calibrated on 391 passes and turnovers from 7
+  amateur matches: out of sample AUC 0.81. In the report, "Decisions on the ball".
+- **Control by zone (beta):** the pitch in 18 zones showing which team gets to each one first, in the analysis and the
+  report; click a zone to see on video when it was most dominated. In a simulated match, 6 points of median error per zone.
+- **Picks up where it left off:** after a power cut or if Pizarra closes, the analysis resumes from its last save (every
+  5 minutes).
+- **Misplaced-pitch warning:** the calibration score now counts the circle and the penalty arcs, and discounts matches
+  that happen by chance. Some matches rated “good” will become “doubtful” or “poor”: the old warning missed them.
+- **Calibrate by marking 2 or 3 images:** if the camera pans and zooms from one spot, Pizarra recognises the background
+  (trees, stands, houses) to know where it points at every moment, even with no line in view; your marks and the lines
+  of the whole video fix where it stands. It corrects lens curvature, works out the pitch size, flags points that don't
+  fit and shows the pitch from above so you can check it. Tested on 10 minutes of an amateur match: marking 2 images,
+  the median error on a third was 0.3 to 0.8 m, with single points several metres off on the far side, and at least
+  99 % of the video was placed (automatic calibration: 54 %).
+- **More reliable:** the analysis queue no longer stalls when a clean-up fails; the movement analysis fixes angles,
+  foot contacts and frame alignment; shirt numbers use one rule for splitting and joining tracklets.
+- **Removed:** the Breeze voice tools (non-commercial licence).
+
 ### 0.10.1 · 2026-12-22
 - **Important fix:** in 0.10.0, distances, speeds and possession came out empty or zero when analysing 1 of every 2
   frames, which is the default. Matches you already analysed don't need to be redone: open them and press "Update
   figures", which rebuilds them in minutes.
 
-### 0.10.0 · 2026-12-21
+### 0.10.0 · 21 Dec 2026
 **Pizarra is under continuous development.** From 21 Dec 2026 every improvement to the analysis is published here,
 including the benchmarks we measure it with.
 - **Library:** matches recorded in several files, time left, cancel an analysis and keep the previous one if the new

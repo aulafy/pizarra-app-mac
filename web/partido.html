@@ -307,6 +307,13 @@
           <p class="small muted" id="shapeNote" style="margin-top:8px" hidden></p>
           <p class="small muted" id="paceNote" style="margin-top:8px" hidden></p>
           <p class="small muted" id="spaceNote" style="margin-top:8px" hidden></p>
+          <section id="zonasBox" style="margin:14px 0" hidden>
+            <h3>Dominio por zonas <span class="badge">beta</span></h3>
+            <select class="mini-select" id="zonasTramo" aria-label="Tramo del mapa" hidden></select>
+            <div id="zonasMapa"></div>
+            <p class="small muted" id="zonasPie" role="status"></p>
+            <p class="small muted">Qué equipo llegaría antes a cada zona, de media y cuando la cámara la enseña. «=»: igualada. Vacía: se ve muy poco. Pulsa una zona para ver en el vídeo cuándo se dominó más. El campo está como en el campo en vivo; si el tramo incluye el descanso, la segunda parte se gira para que cada equipo siga en su portería.</p>
+          </section>
           <p class="small muted" id="styleNote" style="margin-top:8px" hidden></p>
           <details class="tramos" id="tramosBox" style="margin:14px 0">
             <summary style="cursor:pointer"><b>Comparar dos tramos</b> <span class="small muted">· ¿funcionó el cambio?</span></summary>
@@ -496,6 +503,11 @@
       <div class="pr-row"><button id="prPrev">Anterior</button><strong id="prLabel"></strong><button id="prNext">Siguiente</button>
         <button id="prSlow">Repetir × 0,5</button><button id="prPlay">Repetir × 1</button></div>
       <p class="small" id="prInfo"></p>
+      <div class="pr-opciones" id="prOpciones" hidden>
+        <svg id="prCampo" viewBox="-2 -2 109 72" role="img" aria-labelledby="prOpcTexto"></svg>
+        <div><p class="small" id="prOpcTexto"></p>
+          <p class="small muted">Opciones de pase · experimental. Probabilidad de que llegue según dónde estaban los jugadores a la vista al soltar el balón (física de intercepción calibrada con 391 pases y pérdidas de 7 partidos amateur). El valor ordena las zonas por cercanía y ángulo a la portería: no es un modelo entrenado. Atacando hacia la derecha; en rojo, los rivales a la vista.</p></div>
+      </div>
       <div class="pr-row" id="prVotes"><button>Pendiente</button><button>Pase correcto</button><button>Otra acción</button><button>Jugador erróneo</button><button>No se distingue</button></div>
     </div>
     <p id="prEmpty" hidden>Sin pases en este filtro.</p>

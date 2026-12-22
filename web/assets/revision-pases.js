@@ -60,7 +60,40 @@ function setupPassReview(state, main, nameAt, mmss, saved = {}, onVotes = () => 
       participant(state.data.tracks[e.src],start)+" → "+participant(state.data.tracks[e.dst],e.frame);
     get("prInfo").textContent = `Salida ${a ?? "sin datos"} · Recepción ${b ?? "sin datos"}. Fotogramas con jugador y balón detectados a ±0,2 s. No confirman contacto.`;
     votes.forEach((btn,i) => btn.setAttribute("aria-pressed", i === vote(item)));
+    pintarOpciones(item);
   }
+  // Opciones de pase (analytics/opciones_pase.py): se piden una vez, al abrir la revisión
+  let opc = null;
+  const nombre = lab => state.match.players?.[lab] || lab;
+  function pintarOpciones(item) {
+    const caja = get("prOpciones");
+    const fila = opc?.pases?.find(r => r.frame === item.e.frame && r.de === state.data.tracks[item.e.src]?.label);
+    caja.hidden = !fila;
+    if (!fila) return;
+    const [L, W] = opc.campo, svg = get("prCampo"), pct = p => Math.round(100*p) + " %";
+    svg.setAttribute("viewBox", `-2 -2 ${L+4} ${W+4}`);
+    const col = p => `hsl(${Math.round(120*p)} 85% 55%)`;
+    let h = `<rect class="linea" x="0" y="0" width="${L}" height="${W}"/><line class="linea" x1="${L/2}" y1="0" x2="${L/2}" y2="${W}"/>` +
+      `<rect class="linea" x="${L-16.5}" y="${W/2-20.16}" width="16.5" height="40.32"/><rect class="linea" x="0" y="${W/2-20.16}" width="16.5" height="40.32"/>`;
+    for (const o of fila.opciones) {
+      const mejor = fila.mejor && o.a === fila.mejor.a;
+      h += `<line class="opc${mejor ? " mejor" : ""}" x1="${fila.ox}" y1="${fila.oy}" x2="${o.x}" y2="${o.y}" stroke="${col(o.p)}"/>` +
+        `<circle cx="${o.x}" cy="${o.y}" r="1.2" fill="${col(o.p)}"/><text x="${o.x+1.6}" y="${o.y-1}">${esc(nombre(o.a))} ${pct(o.p)}</text>`;
+    }
+    for (const [x, y] of fila.rivales || []) h += `<circle cx="${x}" cy="${y}" r="1.1" fill="#ef4444" stroke="#0b1410" stroke-width=".3"/>`;
+    h += `<line class="opc" x1="${fila.ox}" y1="${fila.oy}" x2="${fila.dx}" y2="${fila.dy}" stroke="#f8fafc" stroke-width=".5"/>` +
+      `<circle cx="${fila.ox}" cy="${fila.oy}" r="1.5" fill="#f8fafc"/>`;
+    svg.innerHTML = h;
+    const elegida = fila.opciones.find(o => o.a === fila.a), T = window.t || String;
+    const partes = [fila.tipo === "turnover" ? T(`Pase perdido: llegaba con un ${pct(fila.p_elegida)}.`)
+      : T("Elegido:") + " " + nombre(fila.a) + " " + T(`(llegaba con un ${pct(fila.p_elegida)}).`)];
+    if (fila.mejor && fila.mejor.a !== fila.a)
+      partes.push(T("Opción de más valor:") + " " + nombre(fila.mejor.a) + " " + T(`(${pct(fila.mejor.p)}).`));
+    else if (fila.mejor) partes.push(T("Era la opción de más valor."));
+    partes.push(T(`${fila.vistos.companeros} compañeros y ${fila.vistos.rivales} rivales a la vista.`));
+    get("prOpcTexto").textContent = partes.join(" ");
+  }
+  function esc(x) { return String(x).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]); }
   filters.forEach((btn,i) => {
     btn.dataset.label = btn.textContent;
     btn.onclick = () => { filter = i; index = 0; refresh(); };
@@ -73,6 +106,9 @@ function setupPassReview(state, main, nameAt, mmss, saved = {}, onVotes = () => 
     refresh();
   });
   open.onclick = () => {
+    // si falla (el servidor aún calcula, o se cortó), no se guarda nada: se vuelve a pedir al abrir otra vez
+    if (!opc) fetch(`/api/matches/${encodeURIComponent(state.id)}/opciones`).then(r => r.ok ? r.json() : null)
+      .then(d => { if (d?.pases?.length) { opc = d; if (dialog.open) refresh(); } }).catch(() => {});
     main.pause();
     if (!media.src) media.src = main.currentSrc || main.src;
     dialog.showModal();

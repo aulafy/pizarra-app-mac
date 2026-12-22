@@ -23,6 +23,7 @@ def video_anotado(frames, P, conf, apoyos, salida: Path, fps: float):
     h, w = frames[0].shape[:2]
     esc = min(1.0, 1280 / w)
     W, H = int(w * esc) // 2 * 2, int(h * esc) // 2 * 2
+    redim = (W, H) != (w, h)                                              # pares para H.264: si no, se redimensiona
     proc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}",
                              "-r", str(fps), "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "22",
                              "-movflags", "+faststart", str(salida)], stdin=subprocess.PIPE)
@@ -33,24 +34,29 @@ def video_anotado(frames, P, conf, apoyos, salida: Path, fps: float):
     izq = {5, 7, 9, 11, 13, 15, 20, 22, 24}
     der = {6, 8, 10, 12, 14, 16, 21, 23, 25}
     gr = max(2, int(3 * esc / 0.66))
-    for t, img in enumerate(frames):
-        im = cv2.resize(img, (W, H)) if esc != 1 else img.copy()
-        p = P[t] * esc
-        for a, b in ARISTAS:
-            if np.isnan(p[[a, b]]).any():
-                continue
-            col = COL_I if (a in izq and b in izq) else COL_D if (a in der and b in der) else COL_C
-            cv2.line(im, tuple(int(v) for v in p[a]), tuple(int(v) for v in p[b]), col, gr, cv2.LINE_AA)
-        for k in range(len(p)):
-            if not np.isnan(p[k]).any():
-                cv2.circle(im, tuple(int(v) for v in p[k]), gr + 1, (255, 255, 255), -1, cv2.LINE_AA)
-        for l, k in (("i", 24), ("d", 25)):
-            if en_apoyo[l][t] and not np.isnan(p[k]).any():
-                cv2.circle(im, tuple(int(v) for v in p[k]), gr * 4, COL_I if l == "i" else COL_D, gr, cv2.LINE_AA)
-        cv2.putText(im, f"{t / fps:5.2f} s", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
-        proc.stdin.write(im.tobytes())
+    try:
+        for t, img in enumerate(frames):
+            im = cv2.resize(img, (W, H)) if redim else img.copy()
+            p = P[t] * esc
+            for a, b in ARISTAS:
+                if np.isnan(p[[a, b]]).any():
+                    continue
+                col = COL_I if (a in izq and b in izq) else COL_D if (a in der and b in der) else COL_C
+                cv2.line(im, tuple(int(v) for v in p[a]), tuple(int(v) for v in p[b]), col, gr, cv2.LINE_AA)
+            for k in range(len(p)):
+                if not np.isnan(p[k]).any():
+                    cv2.circle(im, tuple(int(v) for v in p[k]), gr + 1, (255, 255, 255), -1, cv2.LINE_AA)
+            for l, k in (("i", 24), ("d", 25)):
+                if en_apoyo[l][t] and not np.isnan(p[k]).any():
+                    cv2.circle(im, tuple(int(v) for v in p[k]), gr * 4, COL_I if l == "i" else COL_D, gr, cv2.LINE_AA)
+            cv2.putText(im, f"{t / fps:5.2f} s", (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
+            proc.stdin.write(im.tobytes())
+    except BaseException:
+        proc.kill(); proc.wait()                                          # sin ffmpeg colgado si falla a medias
+        raise
     proc.stdin.close()
-    proc.wait()
+    if proc.wait():
+        raise RuntimeError(f"ffmpeg no pudo escribir el vídeo anotado (código {proc.returncode})")
 
 
 def _limpio(o):
@@ -76,7 +82,7 @@ def escribir_html(res: dict, salida: Path, video_rel: str, titulo: str, origen: 
         if g["tipo"] == "golpeo":
             marcas += [[g["t_armado"], "armado"], [g["t_impacto"], "impacto"]]
         else:
-            marcas += [[g["t_contacto"], "contacto"], [g["t_flexion_max"], "flex. máx."]]
+            marcas += [[g["t_contacto"], "contacto"]] + ([[g["t_flexion_max"], "flex. máx."]] if g["t_flexion_max"] is not None else [])
     datos["marcas"] = marcas
     datos = _limpio(datos)
     filas = ""
@@ -102,9 +108,9 @@ def escribir_html(res: dict, salida: Path, video_rel: str, titulo: str, origen: 
                        f"Pierna de apoyo ({lado[o]}): rodilla {_f(g['rodilla_apoyo_impacto'], '°')}, ángulo frontal {_f(g['valgo_apoyo_impacto'], '°')}. "
                        f"Tronco {_f(g['tronco_impacto'], '°')}. Pie a {g['velocidad_pie_hs']} alturas/s.</td><td>{g['vista']}</td></tr>")
         else:
-            gestos += (f"<tr><td>Aterrizaje</td><td>{g['contacto_s']:.2f} → {g['flexion_max_s']:.2f} s</td>"
+            gestos += (f"<tr><td>Aterrizaje</td><td>{g['contacto_s']:.2f} → {_f(g['flexion_max_s'], ' s')}</td>"
                        f"<td>Vuelo {g['vuelo_ms']} ms; desfase entre pies {_f(g['diferencia_pies_ms'], ' ms')}; "
-                       f"flexión máx. a los {g['tiempo_a_flexion_max_ms']} ms. Rodilla en contacto I/D {_f(g['rodilla_contacto_i'], '°')} / {_f(g['rodilla_contacto_d'], '°')}, "
+                       f"flexión máx. a los {_f(g['tiempo_a_flexion_max_ms'], ' ms')}. Rodilla en contacto I/D {_f(g['rodilla_contacto_i'], '°')} / {_f(g['rodilla_contacto_d'], '°')}, "
                        f"máx. {_f(g['rodilla_max_i'], '°')} / {_f(g['rodilla_max_d'], '°')}. Ángulo frontal en contacto {_f(g['valgo_contacto_i'], '°')} / {_f(g['valgo_contacto_d'], '°')}, "
                        f"en flexión máx. {_f(g['valgo_max_i'], '°')} / {_f(g['valgo_max_d'], '°')}. Tronco {_f(g['tronco_max'], '°')}.</td><td>{g['vista']}</td></tr>")
     avisos = "".join(f"<li>{html.escape(a)}</li>" for a in res["avisos"]) or "<li>Sin avisos de calidad.</li>"
@@ -186,7 +192,7 @@ const G=[["Rodilla (flexión)","rodilla","lat"],["Cadera (flexión)","cadera","l
  ["Ángulo frontal de rodilla (+ hacia dentro)","valgo","fro"],["Tronco (inclinación)","tronco","lat"]];
 const cont=document.getElementById('grafs');const lienzos=[];
 G.forEach(([t,k,modo])=>{const d=document.createElement('div');d.className='graf card';d.innerHTML=`<h3>${t}</h3><canvas></canvas>`;cont.appendChild(d);
- const c=d.querySelector('canvas');lienzos.push([c,k,modo]);c.addEventListener('click',e=>{const r=c.getBoundingClientRect();v.currentTime=(e.clientX-r.left-36)/(r.width-70)*N/fps;});});
+ const c=d.querySelector('canvas');lienzos.push([c,k,modo]);c.addEventListener('click',e=>{const r=c.getBoundingClientRect();v.currentTime=Math.max(0,Math.min(1,(e.clientX-r.left-36)/(r.width-70)))*(N-1)/fps;});});
 function dib(){const t=v.currentTime*fps;lienzos.forEach(([c,k,modo])=>{const r=c.getBoundingClientRect(),dpr=devicePixelRatio||1;c.width=r.width*dpr;c.height=r.height*dpr;
  const g=c.getContext('2d');g.scale(dpr,dpr);const W=r.width,H=r.height,x0=36,x1=W-34,y0=8,y1=H-18;
  const ser=k==='tronco'?[['tronco',css('--fg')]]:[[k+'_i',css('--i')],[k+'_d',css('--d')]];

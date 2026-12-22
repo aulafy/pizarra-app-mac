@@ -36,12 +36,42 @@ const Espacio = (() => {
     };
   }
   const MUESTRAS = 300, MEDIA_MIN = 0.1;
+  // 18 zonas: 6 a lo largo × 3 a lo ancho (carriles). Una zona cuenta en un instante si se ve al menos la mitad de ella.
+  const ZX = 6, ZY = 3, ZONA_VISTA = 0.5, ZONA_N = 10, ZONA_PARTE = 0.1, CLAROS = 5, SEPARA_S = 20;
+  /** Probabilidad media de A en cada zona de una rejilla de calcular(); null donde no se ve bastante. */
+  function porZonas({ p, nx, ny }, girado = false) {
+    const s = new Float64Array(ZX * ZY), n = new Uint16Array(ZX * ZY), hay = new Uint16Array(ZX * ZY);
+    for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+      let z = Math.floor(((r + 0.5) * ZY) / ny) * ZX + Math.floor(((c + 0.5) * ZX) / nx);
+      if (girado) z = ZX * ZY - 1 - z;                     // tras el descanso, medio giro: cada equipo sigue en su portería
+      hay[z]++;
+      const q = p[r * nx + c];
+      if (!Number.isNaN(q)) { n[z]++; s[z] += q; }
+    }
+    return Array.from(s, (v, z) => (n[z] >= ZONA_VISTA * hay[z] && n[z] ? v / n[z] : null));
+  }
+  /** Los instantes en que un equipo dominó más una zona, separados entre sí. */
+  function claros(ms, signo, separa) {
+    const out = [];
+    for (const m of ms.filter((x) => signo * (x.q - 0.5) > 0.1).sort((x, y) => signo * (y.q - x.q))) {
+      if (out.length >= CLAROS) break;
+      if (out.every((o) => Math.abs(o.f - m.f) >= separa)) out.push(m);
+    }
+    return out.map((m) => m.f).sort((x, y) => x - y);
+  }
+  /** Resumen por zona: A = % medio, parte = en qué parte de los instantes mirados hay dato, y los más claros de cada equipo. */
+  function resumirZonas(ms, mirados, fps) {
+    return ms.map((m) => (m.length >= ZONA_N && m.length / mirados >= ZONA_PARTE
+      ? { A: (100 * m.reduce((s, x) => s + x.q, 0)) / m.length, parte: m.length / mirados, masA: claros(m, 1, SEPARA_S * fps), masB: claros(m, -1, SEPARA_S * fps) } : null));
+  }
   /** Reparto medio entre dos fotogramas, con posiciones medidas (no estimadas). inv: inversa de una homografía.
-   * Null si se puede calcular en menos del 10 % de los momentos mirados. */
-  function media(d, fa, fb, { L, W, inv }) {
+   * Null si se puede calcular en menos del 10 % de los momentos mirados. descanso: fotograma del cambio de campo; si el
+   * tramo lo cruza, las zonas de después se giran para quedar como al principio del tramo. */
+  function media(d, fa, fb, { L, W, inv, descanso = null }) {
     const fps = d.meta.fps, paso = Math.max(Math.round(fps), Math.ceil((fb - fa + 1) / MUESTRAS)), dt = Math.round(fps * 0.2);
     const pos = (t, k) => (k >= 0 && k < t.x.length && t.x[k] != null && !(t.est || []).some(([a, b]) => k >= a && k <= b) ? [t.x[k], t.y[k]] : null);
     let n = 0, mirados = 0, a = 0;
+    const zonas = Array.from({ length: ZX * ZY }, () => []), segunda = (f) => descanso != null && f >= descanso;
     for (let f = Math.ceil(fa); f <= fb; f += paso) {
       mirados++;
       const H = d.homs?.H[Math.round(f / d.homs.step)], Hpi = H && inv(H);
@@ -55,10 +85,12 @@ const Espacio = (() => {
         jug.push({ team: t.team, x: p[0], y: p[1], vx: g ? (g[0] - i[0]) / s : 0, vy: g ? (g[1] - i[1]) / s : 0 });
       }
       const r = calcular(jug, { L, W, celda: 3, visto: enPlano(H, Hpi, d.meta.width, d.meta.height) });
-      if (r) { n++; a += r.A; }
+      if (!r) continue;
+      n++; a += r.A;
+      porZonas(r, segunda(f) !== segunda(fa)).forEach((q, z) => { if (q != null) zonas[z].push({ f, q }); });
     }
-    return mirados && n >= 10 && n / mirados >= MEDIA_MIN ? { A: a / n, B: 100 - a / n, parte: n / mirados } : null;
+    return mirados && n >= 10 && n / mirados >= MEDIA_MIN ? { A: a / n, B: 100 - a / n, parte: n / mirados, zonas: resumirZonas(zonas, mirados, fps) } : null;
   }
-  return { media, calcular, enPlano, llegada, prob, MIN_JUG };
+  return { media, calcular, enPlano, llegada, prob, porZonas, MIN_JUG, ZX, ZY };
 })();
 if (typeof module !== "undefined") module.exports = Espacio;
