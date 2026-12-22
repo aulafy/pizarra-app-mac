@@ -19,7 +19,10 @@ here.*
 
 ## Español
 
-### 0.11.0 · en desarrollo (rama principal; todavía sin `Pizarra.dmg`)
+### 0.11.0 · 22-12-2026
+- **Arreglo importante:** en la 0.10.0, las distancias, las velocidades y la posesión salían vacías o a cero al analizar
+  1 de cada 2 fotogramas, que es lo normal. Los partidos ya analizados no hay que repetirlos: al abrirlos sale
+  «Actualizar cifras», que las rehace en unos minutos.
 - **Distancias y velocidades más ajustadas:** con la cámara baja, un pequeño temblor del recuadro de un jugador lejano se
   sumaba como metros corridos. Ahora Pizarra tiene en cuenta cuánto vale un píxel en cada zona del campo. En una prueba
   con recorridos reales de un partido profesional vistos con una cámara simulada a 3,6 m de altura, el exceso de
@@ -43,11 +46,6 @@ here.*
 - **Más fiable:** la cola de análisis no se bloquea si falla una limpieza; el análisis del movimiento corrige ángulos,
   apoyos y la alineación de fotogramas; los dorsales usan la misma regla para cortar y unir tramos.
 - **Fuera:** las herramientas de voz con Breeze (licencia no comercial).
-
-### 0.10.1 · 22-12-2026
-- **Arreglo importante:** en la 0.10.0, las distancias, las velocidades y la posesión salían vacías o a cero al analizar
-  1 de cada 2 fotogramas, que es lo normal. Los partidos ya analizados no hay que repetirlos: al abrirlos sale
-  «Actualizar cifras», que las rehace en unos minutos.
 
 ### 0.10.0 · 21-12-2026
 **Pizarra está en desarrollo continuo.** Desde el 21-12-2026 todas las mejoras del análisis se publican aquí, también
@@ -136,7 +134,10 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 
 ## English
 
-### 0.11.0 · in development (main branch; no `Pizarra.dmg` yet)
+### 0.11.0 · 22 Dec 2026
+- **Important fix:** in 0.10.0, distances, speeds and possession came out empty or zero when analysing 1 of every 2
+  frames, which is the default. Matches you already analysed don't need to be redone: open them and press "Update
+  figures", which rebuilds them in minutes.
 - **Closer distances and speeds:** with a low camera, a slight wobble in the box of a far-away player was added up as
   metres run. Pizarra now takes into account how much a pixel is worth in each part of the pitch. In a test with real
   player paths from a professional match, seen through a simulated camera 3.6 m high, the excess distance fell from
@@ -160,11 +161,6 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 - **More reliable:** the analysis queue no longer stalls when a clean-up fails; the movement analysis fixes angles,
   foot contacts and frame alignment; shirt numbers use one rule for splitting and joining tracklets.
 - **Removed:** the Breeze voice tools (non-commercial licence).
-
-### 0.10.1 · 2026-12-22
-- **Important fix:** in 0.10.0, distances, speeds and possession came out empty or zero when analysing 1 of every 2
-  frames, which is the default. Matches you already analysed don't need to be redone: open them and press "Update
-  figures", which rebuilds them in minutes.
 
 ### 0.10.0 · 21 Dec 2026
 **Pizarra is under continuous development.** From 21 Dec 2026 every improvement to the analysis is published here,
