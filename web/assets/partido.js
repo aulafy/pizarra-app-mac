@@ -1990,9 +1990,11 @@ function showCifrasWarning() {
     && ["A", "B"].every((t) => eq[t]?.distance_km === 0 && !eq[t]?.possession_pct);
   // antes del suavizado 2, el temblor de una cámara baja se sumaba como metros corridos (research/suavizado)
   const antiguo = !(d.meta.position_smoothing >= 2) && ["A", "B"].some((t) => eq[t]?.distance_km > 0);
-  if (!(afectado || antiguo) || state.match.status !== "ready") { el.hidden = true; return; }
+  const equipos = !d.meta.team_split && d.tracks.length > 10;      // equipos votados una sola vez por jugador (analytics/equipos.py)
+  if (!(afectado || antiguo || equipos) || state.match.status !== "ready") { el.hidden = true; return; }
   el.classList.toggle("bad", afectado);
   el.innerHTML = `<span>${afectado ? "<b>Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.</b> Se arregla sin volver a analizar el vídeo: tarda unos minutos."
+      : !antiguo ? "<b>Ahora Pizarra distingue mejor de qué equipo es cada jugador.</b> En este partido alguno puede contar para el rival. Se corrige en unos minutos, sin volver a analizar el vídeo; tus cambios de equipos y nombres se conservan."
       : "<b>Ahora Pizarra mide mejor las distancias y las velocidades.</b> En este partido pueden salir de más, sobre todo si la cámara estaba baja. Se rehacen en unos minutos, sin volver a analizar el vídeo."}</span>
     <button class="btn sm primary" id="cifrasBtn">Actualizar cifras</button>`;
   el.hidden = false;
@@ -2629,6 +2631,7 @@ function bindUI() {
   showCifrasWarning();
   showCalibWarning(state.data.meta.calibration_check);
   if (teamsDoubtful(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${teamsNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
+  else if (kitsAlike(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${kitsAlikeNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
   showReviewCard(); showLostNames();
   for (const k of ["distance", "mpm", "hi", "top", "passes"]) {        // cifras por jugador: en pruebas
     const th = document.querySelector(`#playersTable th[data-sort="${k}"]`);

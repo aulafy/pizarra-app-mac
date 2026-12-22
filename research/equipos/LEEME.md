@@ -30,6 +30,11 @@ ajuste son 13d4 y 3f2f.
 Lo que falta hasta 100 % son recortes sin equipo. En vídeos largos el ajuste se hace con 12 000 recortes elegidos al azar;
 con otra elección, c438 dio 91 / 9 % y e7b9 93 / 1 %: cuenta con uno o dos puntos de variación en el total.
 
+**Resultado final.** Tras cortar, unir tramos y recalcular, contado en `tracks.csv`: c438 pasó de 74 a 91 % bien y de 25 a 4 % al
+rival; 14f4, de 77 a 96 % y de 20 a 0 % (con una versión algo anterior del método). Con «Actualizar cifras» sobre un análisis ya
+hecho de c438: de 59 a 88–93 % bien, en dos pasadas. Si el color salta de equipo en más del 6 % de los recortes seguidos de una
+misma persona, la app avisa de que las equipaciones se parecen: solo pasa en c438 (8 %; el resto, 1–4 %).
+
 **Probado y descartado.** Distinguir al público porque no corre: el temblor del recuadro y el zoom lo tapan (no cambió ni un
 recorte). Suavizar más el equipo a lo largo del seguimiento: empeora, porque los seguimientos sí saltan de persona.
 

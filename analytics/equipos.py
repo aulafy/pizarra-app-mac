@@ -28,6 +28,7 @@ TROZO = 200                            # recortes seguidos de una persona que en
 MIN_RECORTES = 150
 MIN_REPARTO, MIN_ACUERDO = 0.15, 0.7   # cada equipo, al menos esta parte de los recortes; y coincidencia entre pasadas
 CAMBIO = 0.004                         # probabilidad de que el seguimiento cambie de persona entre dos recortes
+PARECIDAS = 0.06                       # con más saltos que estos, las dos equipaciones se confunden: se avisa
 MIN_TRAMO_S = 1.2                      # un cambio más corto es un cruce o un recorte malo, no otra persona
 
 _BL, _BA, _BB = np.linspace(0, 256, 5), np.r_[0, np.linspace(108, 168, 5), 256], np.r_[0, np.linspace(92, 180, 5), 256]
@@ -182,6 +183,30 @@ def descubre(X: np.ndarray, track: np.ndarray) -> tuple[np.ndarray | None, dict]
     return p / p.sum(1, keepdims=True), inf
 
 
+def lleva_dorsales(num: dict, antes: pd.DataFrame, ahora: pd.DataFrame) -> dict:
+    """numbers.json («seguimiento:desde-hasta») con los números de seguimiento de después de cortar: cada lectura va con el
+    trozo al que pertenece, y así un dorsal no pasa al rival con el que se cruzó."""
+    ids = pd.Series(ahora["track_id"].to_numpy(), index=pd.MultiIndex.from_arrays([antes["track_id"], antes["frame"]])).sort_index()
+    eq = ahora.groupby("track_id")["team_vote"].first().map({0.0: "A", 1.0: "B"})
+    out = {}
+    for k, v in num.items():
+        t, f0, f1 = v.get("tid"), v.get("f0"), v.get("f1")
+        if None in (t, f0, f1) or t not in ids.index.levels[0]:
+            out[k] = v
+            continue
+        q = ids.loc[t]
+        q = q[(q.index >= f0) & (q.index <= f1)]
+        if not len(q):
+            continue
+        n = q.value_counts()
+        if n.iloc[0] < .8 * n.sum():                          # la lectura mezcla a los dos: no se sabe de quién es
+            continue
+        t = int(n.index[0])
+        e = eq.get(t)
+        out[f"{t}:{f0}-{f1}"] = dict(v, tid=t, team=e if isinstance(e, str) else v.get("team"))
+    return out
+
+
 def _camino(L: np.ndarray) -> np.ndarray:
     """Equipo a lo largo de un seguimiento (Viterbi): cambia solo si varios recortes seguidos lo dicen."""
     A = np.full((3, 3), np.log(CAMBIO / 2)); np.fill_diagonal(A, np.log(1 - CAMBIO))
@@ -270,5 +295,9 @@ def corrige(video: str, dets: pd.DataFrame, meta: dict, m: dict | None = None) -
                 lab[str(int(t))] = [round(float(x), 2) for x in v]
     meta["kit_colors"] = dict(zip("AB", (kit_hex(x) for x in bgr)))
     v = pd.Series(votos)
-    meta["team_split"] = dict(inf, cortes=cortes, seguimientos=len(v), sin_equipo=int(v.isna().sum()))
+    # cuántas veces cambia el color de equipo entre dos recortes seguidos de la misma persona: 1–4 % en 8 vídeos y 8 % en el de
+    # equipaciones casi iguales (blanco contra amarillo claro), que es también el que más falla
+    s = (m["track"][1:] == m["track"][:-1]) & (c[1:] < 2) & (c[:-1] < 2)
+    saltos = round(float((c[1:] != c[:-1])[s].mean()), 4) if s.any() else 0.0
+    meta["team_split"] = dict(inf, cortes=cortes, saltos=saltos, parecidas=saltos > PARECIDAS, seguimientos=len(v), sin_equipo=int(v.isna().sum()))
     return d

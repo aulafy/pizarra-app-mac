@@ -107,6 +107,21 @@ class Equipos(unittest.TestCase):
         nuevo = str(int(r.loc[(self.d["track_id"] == 30).to_numpy(), "track_id"].max()))
         self.assertGreater(meta["track_lab"][nuevo][1], meta["track_lab"]["30"][1] + 15)   # la segunda mitad es roja
 
+    def test_avisa_si_las_equipaciones_se_confunden(self):
+        self.assertFalse(self.meta["team_split"]["parecidas"])
+        self.assertLess(self.meta["team_split"]["saltos"], .02)
+
+    def test_los_dorsales_siguen_a_su_jugador(self):
+        num = {f"30:{a}-{b}": dict(num=n, tid=30, f0=a, f1=b, team="A") for a, b, n in ((0, 100, 7), (200, 290, 9), (100, 200, 4))}
+        num["30:9000-9100"] = dict(num=1, tid=30, f0=9000, f1=9100)
+        q = equipos.lleva_dorsales(num, self.d, self.r)
+        por = {v["num"]: v for v in q.values()}
+        self.assertEqual(set(por), {7, 9})                   # la lectura a caballo del cambio no se sabe de quién es
+        self.assertEqual(por[7]["tid"], 30)
+        self.assertNotEqual(por[9]["tid"], 30)
+        self.assertNotEqual(por[7]["team"], por[9]["team"])
+        self.assertIn(f"{por[9]['tid']}:200-290", q)
+
     def test_pocos_recortes_no_toca_nada(self):
         d, m = partido({1: lambda i: "A", 2: lambda i: "B"}, 20)
         self.assertIs(equipos.corrige("", d, dict(fps=FPS), m), d)

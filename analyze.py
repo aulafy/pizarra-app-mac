@@ -47,6 +47,7 @@ if __name__ == "__main__":
     p.add_argument("--max-frames", type=int)
     p.add_argument("--render", action="store_true")
     p.add_argument("--reuse", action="store_true", help="reutilizar detections.csv si existe")
+    p.add_argument("--equipos", action="store_true", help="con --reuse: volver a decidir el equipo de cada jugador si no se hizo ya así")
     p.add_argument("--no-stitch", action="store_true", help="no unir los tramos de cada jugador (stitch.py)")
     p.add_argument("--no-auto-anchor", action="store_true", help="no probar las anclas automáticas de calibración")
     p.add_argument("--backend", default="auto", choices=["auto", "coreml", "torch"])
@@ -163,12 +164,21 @@ if __name__ == "__main__":
     if flow_path.exists() and not meta.get("fixed_camera"):
         meta["camera_flow"] = str(flow_path)
     # equipo de cada jugador, mirado muchas veces, y seguimientos que saltan de un jugador a un rival (analytics/equipos.py)
-    if not a.reuse and len(dets) and not meta.get("team_split"):
-        from analytics.equipos import corrige
+    if (a.equipos or not a.reuse) and len(dets) and not meta.get("team_split"):
+        from analytics.dobles import quita_dobles
+        from analytics.equipos import corrige, lleva_dorsales
+        dets, meta["double_boxes"] = quita_dobles(dets)      # la misma persona con dos recuadros a la vez
+        if meta["double_boxes"]:
+            dets.to_csv(out / "detections.csv", index=False)
         step("Separando los equipos")
         try:
             _d = corrige(a.video, dets, meta)
             if _d is not dets:
+                if a.reuse:                                  # partido ya analizado: los dorsales leídos siguen a su jugador
+                    meta.pop("team_relabel", None)           # el aviso de dudosos era del reparto anterior
+                    if (out / "numbers.json").exists():
+                        _n = lleva_dorsales(json.loads((out / "numbers.json").read_text()), dets, _d)
+                        (out / "numbers.json").write_text(json.dumps(_n))
                 dets = _d; dets.to_csv(out / "detections.csv", index=False)
                 (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))   # van juntos: colores y números de seguimiento
             print(f"equipos por recortes: {meta['team_split']}", flush=True)

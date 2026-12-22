@@ -950,7 +950,7 @@ def _job_metrics(mid: str) -> None:
     guardar_previo(mid)
     set_progress(mid, "metrics", 0.1, step="Actualizando las cifras")
     video = video_of(mid)
-    r = _run([PY, "analyze.py", str(video), "--reuse", "--no-auto-anchor"], cwd=ROOT)
+    r = _run([PY, "analyze.py", str(video), "--reuse", "--equipos", "--no-auto-anchor"], cwd=ROOT)
     if r.returncode == 0:
         guardar_ficha(mid)
         set_progress(mid, "metrics", 0.8, step="Actualizando las cifras")
