@@ -75,6 +75,7 @@ function renderHead() {
   const c0 = matchClock(R.data.meta, 0), c1 = matchClock(R.data.meta, R.n / R.fps);
   const span = c0 != null && c1 != null ? `min ${mmss(c0)}–${mmss(c1)}` : `${mmss(R.n / R.fps)} analizados`;
   if (teamsDoubtful(R.data.meta, m)) { $("teamsWarn").innerHTML = teamsNote(R.id); $("teamsWarn").hidden = false; }
+  else if (kitsAlike(R.data.meta, m)) { $("teamsWarn").innerHTML = kitsAlikeNote(R.id); $("teamsWarn").hidden = false; }
   let big = s.poss.A != null ? `${fmt(s.poss.A)}–${fmt(s.poss.B)}` : "—", lbl = `posesión %${s.poss.A != null ? ` ${possessionNote(s.poss.share)}` : ""} · ${span}`;
   if (sl.length) {
     const [l, r] = sl[sl.length - 1].score, [ga, gb] = sb.left_is === "B" ? [r, l] : [l, r];

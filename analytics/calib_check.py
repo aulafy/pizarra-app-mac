@@ -23,6 +23,7 @@ from scipy.spatial import cKDTree
 from .fixedcal import line_pixels, segments_for
 
 GOOD_ADV, BAD_ADV = 0.40, 0.15
+MARCAS_ADV = 0.30         # con el campo marcado a mano y todo lo demás en regla (con_marcas)
 N_FRAMES = 16
 
 
@@ -189,3 +190,21 @@ def check(video: Path, homs: dict, pitch, n_frames: int = N_FRAMES, camera=None)
     worst = [f for f, a in sorted(adv, key=lambda x: x[1]) if a < GOOD_ADV][:4]   # dónde marcar puntos primero
     return dict(score=round(sc, 3), advantage=round(v, 3), label=label, frames=len(scores), per_frame=per,
                 worst=sorted(worst))
+
+
+def con_marcas(chk: dict, calibracion: dict | None, plausible: dict | None = None) -> dict:
+    """Nota de un campo colocado con imágenes marcadas. Las líneas borrosas bajan la ventaja aunque el campo esté bien:
+    c438 sale con 0,38 y el error medido en imágenes que no se usaron es de 0,3–0,8 m. Pasa de «dudosa» a «buena» solo si
+    coinciden todas las pruebas: líneas (≥ MARCAS_ADV), puntos marcados, fondo seguido en casi todo el vídeo y jugadores
+    dentro del campo. Una «mala» sigue siendo mala."""
+    c, pl = calibracion or {}, plausible or {}
+    if chk.get("label") != "dudosa" or c.get("method") != "marcas" or (chk.get("advantage") or 0) < MARCAS_ADV:
+        return chk
+
+    def entre(v, a, b):                                      # sin dato, o NaN: no vale como prueba
+        return v is not None and a <= v <= b
+    prueba = entre(c.get("anchors"), 2, 999) and entre(c.get("marks_px"), 0, 4) and entre(c.get("background_px"), 0, 1) \
+        and entre(c.get("confirmed"), .95, 1) and entre(c.get("coverage"), .95, 1) \
+        and (pl.get("checked") or 0) >= 10 and entre(pl.get("implausible_share"), 0, .05)
+    return chk if not prueba else dict(chk, label="buena", label_lines="dudosa",
+                                  reason="las imágenes marcadas, el fondo y las líneas coinciden")

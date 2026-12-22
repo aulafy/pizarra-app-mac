@@ -1990,9 +1990,11 @@ function showCifrasWarning() {
     && ["A", "B"].every((t) => eq[t]?.distance_km === 0 && !eq[t]?.possession_pct);
   // antes del suavizado 2, el temblor de una cámara baja se sumaba como metros corridos (research/suavizado)
   const antiguo = !(d.meta.position_smoothing >= 2) && ["A", "B"].some((t) => eq[t]?.distance_km > 0);
-  if (!(afectado || antiguo) || state.match.status !== "ready") { el.hidden = true; return; }
+  const equipos = !d.meta.team_split && d.tracks.length > 10;      // equipos votados una sola vez por jugador (analytics/equipos.py)
+  if (!(afectado || antiguo || equipos) || state.match.status !== "ready") { el.hidden = true; return; }
   el.classList.toggle("bad", afectado);
   el.innerHTML = `<span>${afectado ? "<b>Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.</b> Se arregla sin volver a analizar el vídeo: tarda unos minutos."
+      : !antiguo ? "<b>Ahora Pizarra distingue mejor de qué equipo es cada jugador.</b> En este partido alguno puede contar para el rival. Se corrige en unos minutos, sin volver a analizar el vídeo; tus cambios de equipos y nombres se conservan."
       : "<b>Ahora Pizarra mide mejor las distancias y las velocidades.</b> En este partido pueden salir de más, sobre todo si la cámara estaba baja. Se rehacen en unos minutos, sin volver a analizar el vídeo."}</span>
     <button class="btn sm primary" id="cifrasBtn">Actualizar cifras</button>`;
   el.hidden = false;
@@ -2025,6 +2027,7 @@ function processSummary(m) {
   if (m.calibration_check?.advantage != null) out.push(`calibración ${m.calibration_check.label} (encaje con las líneas: ${Math.round(100 * m.calibration_check.advantage)} de 100, donde 0 es como al azar)`);
   else if (m.calibration_check?.score != null) out.push(`calibración ${m.calibration_check.label} (${Math.round(100 * m.calibration_check.score)} % de líneas coincidentes)`);
   out.push((m.frame_stride || 1) > 1 ? `se analiza 1 de cada ${m.frame_stride} fotogramas` : "se analizan todos los fotogramas");
+  if (m.team_split?.cortes != null) out.push("equipos comprobados varias veces por jugador, no una sola");
   if (m.stitching) out.push("tramos de jugadores unidos");
   if (m.reid) out.push(`re-identificación (${fmt(m.reid.clean?.dropped || 0)} personas fuera del campo quitadas, ${fmt(m.reid.link?.links || 0)} uniones)`);
   if (m.ball_static_objects?.length) out.push(`${m.ball_static_objects.length} objetos fijos descartados como balón`);
@@ -2628,6 +2631,7 @@ function bindUI() {
   showCifrasWarning();
   showCalibWarning(state.data.meta.calibration_check);
   if (teamsDoubtful(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${teamsNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
+  else if (kitsAlike(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${kitsAlikeNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
   showReviewCard(); showLostNames();
   for (const k of ["distance", "mpm", "hi", "top", "passes"]) {        // cifras por jugador: en pruebas
     const th = document.querySelector(`#playersTable th[data-sort="${k}"]`);

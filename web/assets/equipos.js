@@ -3,10 +3,11 @@
    Revisar el equipo de cada tramo largo (y marcar porteros, árbitros y falsas detecciones). Guarda en
    match.track_roles = {etiqueta: "A"|"B"|"GK"|"REF"|"X"}; sirve de datos de entrenamiento y de corrección. */
 function confirmar(match, d) {
-  const b = $("teamsOk"), doubtful = d.meta.team_relabel?.agree < 0.5;
-  if (!doubtful) return;
+  const b = $("teamsOk"), doubtful = d.meta.team_relabel?.agree < 0.5, alike = d.meta.team_split?.parecidas;
+  if (!doubtful && !alike) return;
   const pinta = () => { b.textContent = match.teams_checked ? "Equipos confirmados" : "Los equipos están bien"; b.classList.toggle("primary", !match.teams_checked);
     $("teamsNote").textContent = match.teams_checked ? "La posesión y las cifras por equipo se enseñan con lo que has revisado."
+      : !doubtful ? "Las dos equipaciones se parecen mucho en este vídeo. Corrige los que estén mal y confírmalo para quitar el aviso."
       : "En este vídeo las equipaciones se distinguen mal, así que la posesión está oculta. Corrige los que estén mal y confírmalo para verla."; };
   $("teamsCheck").hidden = false; pinta();
   b.onclick = async () => {

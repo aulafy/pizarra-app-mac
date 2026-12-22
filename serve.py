@@ -691,7 +691,8 @@ def set_progress(mid: str, stage: str, frac: float, step: str | None = None) -> 
 # partido entero (la búsqueda del balón con zoom es lo más largo); la barra no retrocede aunque un paso no se ejecute
 POST_STEPS = [("Buscando el balón con zoom", 0.0, 0.62, r"balón con zoom:\s*(\d+)%"),
               ("Siguiendo el movimiento de la cámara", 0.62, 0.70, r"movimiento de cámara:\s*(\d+)%"),
-              ("Uniendo los tramos de cada jugador", 0.70, 0.78, None),
+              ("Separando los equipos", 0.70, 0.74, r"equipos:\s*(\d+)%"),
+              ("Uniendo los tramos de cada jugador", 0.74, 0.78, None),
               ("Calibrando el campo automáticamente", 0.78, 0.84, None),
               ("Calculando posiciones y métricas", 0.84, 0.93, None),
               ("Detectando momentos tácticos", 0.93, 0.95, None),
@@ -949,7 +950,7 @@ def _job_metrics(mid: str) -> None:
     guardar_previo(mid)
     set_progress(mid, "metrics", 0.1, step="Actualizando las cifras")
     video = video_of(mid)
-    r = _run([PY, "analyze.py", str(video), "--reuse", "--no-auto-anchor"], cwd=ROOT)
+    r = _run([PY, "analyze.py", str(video), "--reuse", "--equipos", "--no-auto-anchor"], cwd=ROOT)
     if r.returncode == 0:
         guardar_ficha(mid)
         set_progress(mid, "metrics", 0.8, step="Actualizando las cifras")

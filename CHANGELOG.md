@@ -19,6 +19,22 @@ here.*
 
 ## Español
 
+### 0.12.0 · en desarrollo (rama principal; todavía sin `Pizarra.dmg`)
+- **Cada jugador en su equipo:** Pizarra mira la camiseta de cada persona cada 0,4 s, reconoce que la misma camiseta al sol y
+  a la sombra es del mismo equipo, y corta el seguimiento si salta a un rival en un cruce. En 1167 recortes de 9 vídeos
+  etiquetados a mano, el acierto pasó del 81,7 al 98,2 %, y los asignados al rival del 18,3 al 1,1 %. Con equipaciones
+  casi iguales (blanco contra amarillo claro) falla aún entre un 5 y un 9 %, y ahora la app te avisa para que revises los
+  equipos. En los ya analizados, pulsa «Actualizar cifras»: tarda unos minutos y conserva tus nombres y correcciones.
+- **Sin jugadores repetidos:** a veces la misma persona llevaba dos recuadros a la vez y contaba doble en los metros y en el
+  número de jugadores (entre el 0,7 y el 1,4 % de las detecciones en cuatro partidos amateur).
+- **Sin focos, vallas ni público sentado:** los recuadros anchos y bajos casi todo el tiempo ya no cuentan como jugadores (hasta
+  el 2,4 % de las detecciones en un partido amateur).
+- **Pases y pérdidas más limpios:** con los equipos corregidos, en 10 minutos de un partido amateur las camisetas coinciden con
+  el pase o la pérdida en 18 de 24 jugadas; antes, en 12 de 22. Es un solo partido, mirado a mano: sigue en «beta».
+- **Nota de calibración con imágenes marcadas:** ya no sale «dudosa» cuando tus marcas, el fondo y las líneas coinciden.
+- **Llegadas al área sin repetir:** un rebote o un segundo de balón sin dueño ya no cuentan como otra llegada. En tres
+  partidos amateur de prueba pasaron de 54 a 45. En los ya analizados, pulsa «Actualizar cifras».
+
 ### 0.11.0 · 22-12-2026
 - **Arreglo importante:** en la 0.10.0, las distancias, las velocidades y la posesión salían vacías o a cero al analizar
   1 de cada 2 fotogramas, que es lo normal. Los partidos ya analizados no hay que repetirlos: al abrirlos sale
@@ -133,6 +149,22 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
 ---
 
 ## English
+
+### 0.12.0 · in development (main branch; no `Pizarra.dmg` yet)
+- **Every player on the right team:** Pizarra looks at each person's shirt every 0.4 s, recognises that the same shirt in
+  sun and in shade belongs to one team, and cuts the track if it jumps to an opponent when players cross. On 1,167
+  hand-labelled crops from 9 videos, correct team went from 81.7% to 98.2%, and crops given to the opponent from 18.3% to
+  1.1%. With near-identical kits (white against pale yellow) it still gets 5–9% wrong, and the app now tells you to
+  review the teams. For matches you already analysed, press "Update figures": it takes minutes and keeps your names and corrections.
+- **No repeated players:** sometimes the same person carried two boxes at once and counted twice in metres and in the number
+  of players (0.7–1.4% of detections in four amateur matches).
+- **No floodlights, fences or seated spectators:** boxes that are wide and low almost all the time no longer count as players
+  (up to 2.4% of detections in one amateur match).
+- **Cleaner passes and turnovers:** with the teams corrected, in 10 minutes of an amateur match the shirts agree with the pass or
+  turnover in 18 of 24 plays; before, 12 of 22. It is a single match checked by hand: still “beta”.
+- **Rating of calibrations with marked images:** no longer “doubtful” when your marks, the background and the lines agree.
+- **Box entries counted once:** a rebound or a second without a clear owner no longer counts as another entry. In three
+  amateur test matches they went from 54 to 45. For matches already analysed, press "Update figures".
 
 ### 0.11.0 · 22 Dec 2026
 - **Important fix:** in 0.10.0, distances, speeds and possession came out empty or zero when analysing 1 of every 2

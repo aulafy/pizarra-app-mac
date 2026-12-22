@@ -11,7 +11,8 @@ Tipos
   el rival está organizado: al menos el TH['static_behind_share'] de sus jugadores de campo visibles (y al menos
   TH['static_min_visible'] visibles) por detrás del balón. Se usa una proporción porque una cámara táctica o de
   retransmisión no siempre enseña a todo el equipo. Tramos de TH['static_min_s'] o más.
-- llegada_area: el balón entra en el área rival con el equipo en posesión (una por posesión).
+- llegada_area: el balón entra en el área rival con el equipo en posesión (una por ataque: si el balón sale
+  del área y vuelve sin que el rival lo tenga ni salga del último tercio, es la misma llegada).
 
 Convención: "avance" = distancia recorrida hacia la portería rival, de 0 (propia línea de gol) a 105 (rival).
 Solo se usan posiciones medidas (no estimadas) y fotogramas con calibración.
@@ -37,6 +38,7 @@ TH = dict(
     static_behind_share=0.75,  # proporción de rivales de campo VISIBLES por detrás del balón (sirve con cámara parcial)
     static_min_visible=5,
     static_min_s=3.0,
+    same_attack_s=8.0,       # el balón sale del área y vuelve antes de esto, sin rival de por medio = la misma llegada
 )
 
 TH_F11 = dict(TH)
@@ -99,6 +101,16 @@ def possession_sequences(possession: pd.DataFrame, n: int, fps: float) -> list[d
     return seqs
 
 
+def _mismo_ataque(seqs: list[dict], fin: int, f_box: int, rival: str, avance: np.ndarray, fps: float) -> bool:
+    """¿La entrada en el área de f_box sigue el ataque que tenía el balón hasta `fin`? Un centro, un rebote o un segundo de
+    balón sin dueño cortan la posesión, pero no son otra llegada. Sí lo son si el rival lo tuvo o el balón salió del último tercio."""
+    if f_box - fin > TH["same_attack_s"] * fps:
+        return False
+    if any(q["team"] == rival and q["end"] > fin and q["start"] < f_box for q in seqs):
+        return False
+    return not (avance[~np.isnan(avance)] < TH["final_third"]).any()
+
+
 def detect(tracks: pd.DataFrame, ball: pd.DataFrame, possession: pd.DataFrame, fps: float, n: int, pitch=None) -> dict:
     use_pitch(pitch)
     tracks = tracks[~tracks.get("estimated", pd.Series(False, index=tracks.index)).astype(bool)]
@@ -138,6 +150,7 @@ def detect(tracks: pd.DataFrame, ball: pd.DataFrame, possession: pd.DataFrame, f
 
     seqs = possession_sequences(possession, n, fps)
     phases = []
+    ultima = {}                                            # última llegada de cada equipo: (fase, último fotograma del ataque)
     win = int(TH["trans_window_s"] * fps)
     for q in seqs:
         k_i = 0 if q["team"] == "A" else 1
@@ -150,8 +163,15 @@ def detect(tracks: pd.DataFrame, ball: pd.DataFrame, possession: pd.DataFrame, f
         in_box = valid & (a >= BOX_X) & (np.abs(yb - W / 2) <= BOX_HALF_W)
         if in_box.any():
             f_box = int(fs[np.argmax(in_box)])
-            phases.append(dict(type="llegada_area", team=q["team"], start=f_box, end=min(q["end"], f_box + int(2 * fps)),
-                               outcome="area", value=round(float(np.nanmax(a)), 1), extra={}))
+            maximo = round(float(np.nanmax(a)), 1)
+            prev = ultima.get(q["team"])
+            if prev and _mismo_ataque(seqs, prev[1], f_box, rival, adv(k_i, np.arange(prev[1], f_box), bx[prev[1]:f_box]), fps):
+                prev[0]["value"] = max(prev[0]["value"], maximo)
+            else:
+                prev = [dict(type="llegada_area", team=q["team"], start=f_box, end=min(q["end"], f_box + int(2 * fps)),
+                             outcome="area", value=maximo, extra={}), 0]
+                phases.append(prev[0])
+            ultima[q["team"]] = [prev[0], q["end"]]
         # transición ofensiva
         a0 = a[valid][0]
         if q["recovery"] and a0 < TH["final_third"]:

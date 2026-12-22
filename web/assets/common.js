@@ -477,6 +477,9 @@ function possessionShare(poss, tracks) {
 /** ¿Se puede repartir la posesión entre equipos? Igual en todas las páginas (y en analytics/posesion.py). */
 const teamsDoubtful = (meta, match) => meta?.team_relabel?.agree < 0.5 && !match?.teams_checked;
 const teamsNote = (id) => `<b>Las equipaciones se distinguen mal en este vídeo.</b> No se enseña la posesión, y los pases, la distancia y las demás cifras por equipo pueden estar mal repartidas. <a href="equipos.html?id=${encodeURIComponent(id)}">Revisar los equipos</a>`;
+/** Equipaciones casi iguales (blanco contra amarillo claro): las cifras salen, pero con el aviso. analytics/equipos.py lo mide. */
+const kitsAlike = (meta, match) => !!meta?.team_split?.parecidas && !match?.teams_checked;
+const kitsAlikeNote = (id) => `<b>Las dos equipaciones se parecen mucho en este vídeo.</b> Algún jugador puede contar para el otro equipo. <a href="equipos.html?id=${encodeURIComponent(id)}">Revisar los equipos</a>`;
 const possessionNote = (share) => `sobre el ${fmt(100 * share)} % del tiempo`;
 
 /** Un reparto de posesión sale al menos del 10 % del tiempo: un «16 – 84» puede venir de 7 segundos en 10 minutos. */
