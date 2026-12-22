@@ -47,6 +47,7 @@ EDITABLE = {"title", "competition", "matchday", "date", "venue", "teams", "our",
 MIN_FREE_B = 1_000_000_000                                 # disco que tiene que quedar libre tras subir un partido
 
 jobs: "queue.Queue[tuple[str, str]]" = queue.Queue()
+ENCOLAR = threading.Lock()                                 # comprobar estado + encolar, sin carreras entre peticiones
 
 
 # ---------------- almacenamiento ----------------
@@ -65,7 +66,7 @@ def update(mid: str, **fields) -> dict | None:
 # ---------------- cola de análisis ----------------
 STAGES = {"transcode": (0.0, 0.08), "teams": (0.08, 0.15), "analysis": (0.15, 0.62), "post": (0.62, 0.97),
           "export": (0.97, 1.0),
-          "calibrate": (0.0, 0.9), "recompute": (0.9, 1.0), "numbers": (0.0, 0.95)}
+          "calibrate": (0.0, 0.9), "recompute": (0.9, 1.0), "numbers": (0.0, 0.95), "metrics": (0.0, 1.0)}
 # copia pública (tools/publish_public.py escribe edition.json): sin importar alineaciones de ESPN (sin licencia de uso)
 try:
     PUBLIC_EDITION = json.loads((ROOT / "edition.json").read_text()).get("edition") == "public"
@@ -835,7 +836,7 @@ def worker() -> None:
         kind, mid = jobs.get()
         RUN.update(mid=mid, cancel=False, proc=None, stage=None, progress=0.0, reloj=None)
         try:
-            {"numbers": _job_numbers, "recalibrate": _job_recalibrate}.get(kind, _job_analyze)(mid)
+            {"numbers": _job_numbers, "recalibrate": _job_recalibrate, "metrics": _job_metrics}.get(kind, _job_analyze)(mid)
         except Exception as e:  # noqa: BLE001
             try:
                 if RUN["cancel"]:                          # también si el proceso parado ha dado otro error
@@ -876,6 +877,23 @@ def _job_recalibrate(mid: str) -> None:
     shutil.rmtree(PREVIO / mid, ignore_errors=True)
     update(mid, status="ready", stage=None, progress=1.0, recalibrated=datetime.now().isoformat(timespec="seconds"),
            calib_error=None, needs_calibration=False)
+
+
+def _job_metrics(mid: str) -> None:
+    """Rehace las cifras con lo ya detectado: minutos, no horas. Para partidos hechos con una versión que contaba mal."""
+    guardar_previo(mid)
+    set_progress(mid, "metrics", 0.1, step="Actualizando las cifras")
+    video = video_of(mid)
+    r = _run([PY, "analyze.py", str(video), "--reuse", "--no-auto-anchor"], cwd=ROOT)
+    if r.returncode == 0:
+        guardar_ficha(mid)
+        set_progress(mid, "metrics", 0.8, step="Actualizando las cifras")
+        r = _run([PY, "export_web.py", mid, "--video", str(video)], cwd=ROOT)
+    if r.returncode != 0:
+        raise RuntimeError(f"No se han podido actualizar las cifras ({(r.stderr or '').strip()[-150:]})")
+    shutil.rmtree(PREVIO / mid, ignore_errors=True)
+    update(mid, status="ready", stage=None, step=None, progress=1.0, analysis_error=None)
+    recontar_posesion(mid)
 
 
 def _job_analyze(mid: str) -> None:
@@ -1607,6 +1625,19 @@ class Handler(SimpleHTTPRequestHandler):
                        numbers_error=None)
             jobs.put(("numbers", mid))
             return self._json(m, 202)
+        if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "metrics":
+            mid = parts[2]
+            with ENCOLAR:
+                m = next((x for x in load() if x["id"] == mid), None)
+                if m is None:
+                    return self._err(404, "Partido no encontrado")
+                if m.get("status") != "ready":
+                    return self._err(409, "El partido todavía se está procesando")
+                if not (ROOT / "output" / mid / "detections.csv").exists():
+                    return self._err(409, "Este partido no guarda las detecciones: hay que volver a analizarlo")
+                m = update(mid, status="processing", stage="metrics", step="Actualizando las cifras", progress=0.0)
+                jobs.put(("metrics", mid))
+            return self._json(m, 202)
         if len(parts) == 4 and parts[:2] == ["api", "matches"] and parts[3] == "recalibrate":
             mid = parts[2]
             m = next((x for x in load() if x["id"] == mid), None)
@@ -1807,6 +1838,8 @@ def resume_pending() -> None:
         if m.get("status") in ("queued", "processing"):
             if m.get("stage") in ("calibrate", "recompute"):
                 _calibracion_fallida(m["id"], "Calibración interrumpida")
+            elif m.get("stage") == "metrics":
+                _analisis_fallido(m["id"], "Actualización de cifras interrumpida")
             elif m.get("stage") == "numbers":                # lo leído ya está guardado (caché): se puede seguir
                 update(m["id"], status="ready", stage=None, step=None, progress=1.0,
                        numbers_error="Lectura de dorsales interrumpida; vuelve a lanzarla para seguir")

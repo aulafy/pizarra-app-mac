@@ -1946,6 +1946,31 @@ function showCalibWarning(c) {
   el.hidden = false;
 }
 
+// Partidos analizados con una versión que dejaba a cero distancias y posesión: se rehacen las cuentas sin repetir el análisis
+function showCifrasWarning() {
+  const el = $("cifrasWarn"), d = state.data, eq = d.summary?.teams || {};
+  const afectado = (d.meta.frame_stride || 1) > 1 && d.meta.frames > 60 * d.meta.fps && d.tracks.length > 10
+    && ["A", "B"].every((t) => eq[t]?.distance_km === 0 && !eq[t]?.possession_pct);
+  if (!afectado || state.match.status !== "ready") { el.hidden = true; return; }
+  el.innerHTML = `<span><b>Las distancias, velocidades y posesión de este partido están vacías por un fallo de Pizarra ya corregido.</b> Se arregla sin volver a analizar el vídeo: tarda unos minutos.</span>
+    <button class="btn sm primary" id="cifrasBtn">Actualizar cifras</button>`;
+  el.hidden = false;
+  $("cifrasBtn").onclick = async () => {
+    $("cifrasBtn").disabled = true;
+    try {
+      await api(`/api/matches/${encodeURIComponent(state.id)}/metrics`, { method: "POST" });
+      el.innerHTML = "<span>Actualizando las cifras… La página se recarga sola al terminar.</span>";
+      const espera = async () => {
+        const m = await api(`/api/matches/${encodeURIComponent(state.id)}`).catch(() => null);
+        if (!m || ["queued", "processing"].includes(m.status)) { setTimeout(espera, 4000); return; }
+        if (m.analysis_error) { el.innerHTML = `<span>${esc(m.analysis_error)}</span>`; return; }
+        location.reload();
+      };
+      setTimeout(espera, 4000);
+    } catch (e) { $("cifrasBtn").disabled = false; toast(e.message, 6000); }
+  };
+}
+
 // Qué procesos ha recibido este partido (para saber cuánto fiarse de cada cifra)
 function processSummary(m) {
   const out = [];
@@ -2556,6 +2581,7 @@ function bindUI() {
   bindUI();
   state.data = applyTrackRoles(expandTracks(await api(`data/${encodeURIComponent(state.id)}.json`)), state.match);
   setPitchProfile(state.data.meta.profile || state.match.profile);   // medidas del campo de este partido
+  showCifrasWarning();
   showCalibWarning(state.data.meta.calibration_check);
   if (teamsDoubtful(state.data.meta, state.match)) { $("teamsWarn").innerHTML = `<span>${teamsNote(state.id)}</span>`; $("teamsWarn").hidden = false; }
   showReviewCard(); showLostNames();
