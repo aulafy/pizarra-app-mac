@@ -27,8 +27,9 @@ here.*
   equipos. En los ya analizados, pulsa «Actualizar cifras»: tarda unos minutos y conserva tus nombres y correcciones.
 - **Sin jugadores repetidos:** a veces la misma persona llevaba dos recuadros a la vez y contaba doble en los metros y en el
   número de jugadores (entre el 0,7 y el 1,4 % de las detecciones en cuatro partidos amateur).
-- **Sin focos, vallas ni público sentado:** los recuadros anchos y bajos casi todo el tiempo ya no cuentan como jugadores (hasta
-  el 2,4 % de las detecciones en un partido amateur).
+- **Menos recuadros falsos:** se descartan los que son anchos y bajos casi todo el tiempo: focos, vallas y gente sentada (hasta
+  el 2,4 % de las detecciones en un partido amateur, sin perder ninguno de los 110 jugadores comprobados). La gente de pie junto
+  a la banda todavía puede contar como jugador.
 - **Pases y pérdidas más limpios:** con los equipos corregidos, en 10 minutos de un partido amateur las camisetas coinciden con
   el pase o la pérdida en 18 de 24 jugadas; antes, en 12 de 22. Es un solo partido, mirado a mano: sigue en «beta».
 - **Nota de calibración con imágenes marcadas:** ya no sale «dudosa» cuando tus marcas, el fondo y las líneas coinciden.
@@ -158,8 +159,9 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   review the teams. For matches you already analysed, press "Update figures": it takes minutes and keeps your names and corrections.
 - **No repeated players:** sometimes the same person carried two boxes at once and counted twice in metres and in the number
   of players (0.7–1.4% of detections in four amateur matches).
-- **No floodlights, fences or seated spectators:** boxes that are wide and low almost all the time no longer count as players
-  (up to 2.4% of detections in one amateur match).
+- **Fewer false boxes:** boxes that are wide and low almost all the time are dropped: floodlights, fences and seated people (up to
+  2.4% of detections in one amateur match, without losing any of the 110 players checked). People standing by the touchline can
+  still count as players.
 - **Cleaner passes and turnovers:** with the teams corrected, in 10 minutes of an amateur match the shirts agree with the pass or
   turnover in 18 of 24 plays; before, 12 of 22. It is a single match checked by hand: still “beta”.
 - **Rating of calibrations with marked images:** no longer “doubtful” when your marks, the background and the lines agree.
