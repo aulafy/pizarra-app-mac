@@ -2043,7 +2043,7 @@ function drawExportMeta() {
     ["Procesado", `${mmss(m.processing_seconds)} · ${fmt(m.processing_fps, 1)} fps · ${String(m.device).toUpperCase()}`],
     ["Homografía válida", `${fmt(100 * m.homography_coverage)} % de frames`],
     ["Balón", m.ball_located_pct != null
-      ? `detectado en vídeo en el ${fmt(m.ball_measured_pct, 1)} % de los fotogramas · situado en el campo en el ${fmt(m.ball_located_pct, 1)} % (incluye interpolación)`
+      ? `detectado en vídeo en el ${fmt(m.ball_measured_pct, 1)} % de los fotogramas · situado en el campo en el ${fmt(m.ball_located_pct, 1)} % (incluye interpolación). Cuenta todo el vídeo, también con el juego parado; lejos y con público detrás, el balón se ve menos`
       : `detectado en el ${fmt(100 * m.ball_detection_coverage)} % de los fotogramas analizados`],
     ["Cortes de cámara", m.camera_cuts.length ? fmt(m.camera_cuts.length) : "ninguno"],
     ["Campo", `${m.pitch_m[0]} × ${m.pitch_m[1]} m`],

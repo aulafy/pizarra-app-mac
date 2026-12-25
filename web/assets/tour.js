@@ -100,6 +100,7 @@
   let cur = null;
   function place() {
     if (!card) return;
+    if (document.querySelector(".modal-bg:not([hidden]), dialog[open]")) return end();   // ha abierto un formulario: la guía no lo tapa (queda en «?»)
     const el = cur && document.querySelector(cur);
     let r;
     if (el) {
@@ -133,7 +134,7 @@
     // el PDF lo genera un Chrome sin cabeza que siempre es «primera vez»: sin guía (si no, tapa páginas enteras)
     if (/HeadlessChrome/.test(navigator.userAgent) || navigator.webdriver) seen = true;
     // si ya ha abierto un formulario, la guía no se pone encima: queda en «?»
-    if (!seen) setTimeout(() => { if (!document.querySelector(".modal-bg:not([hidden])")) window.pizarraTour(); }, page === "partido" || page === "informe" ? 2500 : 900);
+    if (!seen) setTimeout(() => { if (!document.querySelector(".modal-bg:not([hidden]), dialog[open]")) window.pizarraTour(); }, page === "partido" || page === "informe" ? 2500 : 900);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

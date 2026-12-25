@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from analytics.balon_quieto import elige, fondo, quietos, sobran  # noqa: E402
+from analytics.balon_quieto import elige, fondo, quietos, sobran, a_buscar, entre, trayecto  # noqa: E402
 
 FPS, W, N = 25, 1920, 500
 PASO = 3.0                                                # la cámara gira: el fondo se mueve 3 px por fotograma
@@ -35,6 +35,63 @@ class Quieto(unittest.TestCase):
         r, solo = elige(b(repuesto(range(0, 200, 2)) + juego(range(0, 100, 2))), flujo(), FPS, W)
         self.assertEqual((len(r), solo), (50, 50))
         self.assertTrue((r["conf"] == .4).all())
+
+    def test_bota_suelta_y_bota_mas_clara(self):
+        """El balón sigue un camino; las botas, más claras a ratos, no."""
+        balon = [(f, 300 + 10 * f, 600, .5) for f in range(0, 100, 2)]
+        botas = [(f, 1700 - (f * 37) % 900, 200, .65) for f in range(0, 100, 10)] + [(300, 800, 800, .6)]
+        d = b(balon + botas)
+        quieta = dict(frames=np.arange(0, 400, 2), M=np.tile(np.eye(3), (200, 1, 1)), ok=np.ones(200, bool))
+        si = trayecto(d, quieta, FPS, W)
+        self.assertEqual(si.tolist(), [True] * 50 + [False] * 11)
+
+    def test_suelto_pero_muy_claro(self):
+        d = b([(10, 500, 500, .9), (10, 900, 200, .75), (200, 700, 400, .5)])
+        self.assertEqual(trayecto(d, None, FPS, W).tolist(), [True, False, False])
+
+    def test_dos_planos_no_suman(self):
+        d = b([(f, 300 + 4 * f, 600, .4) for f in range(0, 32, 2)])
+        self.assertTrue(trayecto(d, None, FPS, W, salto_f=2).all())
+        self.assertFalse(trayecto(d, None, FPS, W, cortes=[16], salto_f=2).any())
+
+    def test_no_se_rellena_de_un_plano_a_otro(self):
+        from analytics.metrics import ball_track
+        d = pd.DataFrame(dict(frame=[0, 4, 8], x=[0., 4, 8], y=[1., 1, 1], x_px=[0., 40, 80], y_px=[5., 5, 5]))
+        for validos in (None, set(range(9))):
+            r = ball_track(d, 9, validos, cortes=[6])
+            for c in ("x", "x_px"):
+                self.assertEqual(r[c].notna().tolist(), [True] * 5 + [False] * 3 + [True])
+            self.assertTrue(ball_track(d, 9, validos)["x"].notna().all())
+
+    def test_confianza_no_valida_e_indices_repetidos(self):
+        d = b([(f, 300 + 10 * f, 600, .5) for f in range(0, 100, 2)] + [(50, 900, 100, np.nan), (52, 900, 100, np.inf)])
+        d.index = [0] * len(d)
+        self.assertEqual(trayecto(d, None, FPS, W).tolist(), [True] * 50 + [False] * 2)
+
+    def test_prediccion_con_la_camara_girando(self):
+        """Balón quieto en el terreno y cámara que gira y vuelve: hay que buscarlo donde se ve, no donde se dejó."""
+        fs = np.arange(0, 21, 2)
+        M = np.tile(np.eye(3), (11, 1, 1)); M[1:6, 0, 2] = 30; M[6:, 0, 2] = -30
+        flow = dict(frames=fs, M=M, ok=np.ones(11, bool))
+        self.assertTrue(np.allclose(entre(flow, 0, (500, 400), 20, (500, 400), [4, 10]), [[560, 400], [650, 400]]))
+        self.assertTrue(np.allclose(entre(None, 0, (0, 0), 20, (100, 40), [5]), [[25, 10]]))
+        corte = dict(flow, ok=np.array([True] * 5 + [False] + [True] * 5)); corte.pop("_acum", None)
+        self.assertTrue(np.allclose(entre(corte, 0, (0, 0), 20, (100, 40), [5]), [[25, 10]]))
+
+    def test_donde_busca_el_zoom(self):
+        """Uno de cada dos analizado: se busca en el 14 y el 16, no en los de en medio de dos vistos, ni en huecos largos o con corte."""
+        fr, xy = [10, 12, 18, 60], [(0, 0), (20, 0), (80, 0), (500, 0)]
+        self.assertEqual(a_buscar(fr, xy, None, 30, 2), {14: (40.0, 0.0), 16: (60.0, 0.0)})
+        self.assertEqual(a_buscar(fr, xy, None, 30, 2, cortes=[15]), {})
+        self.assertEqual(sorted(a_buscar(fr, xy, None, 30, 3)), [15])
+        self.assertEqual(sorted(a_buscar(fr, xy, None, 30, 1)), [11, 13, 14, 15, 16, 17])
+        self.assertEqual(a_buscar([], [], None, 30, 2), {})
+
+    def test_uno_por_fotograma(self):
+        d = b([(f, 300 + 10 * f + k, 600, .5) for f in range(0, 100, 2) for k in (0, 5)])
+        si = trayecto(d, None, FPS, W)
+        self.assertEqual((int(si.sum()), d[si]["frame"].is_unique), (50, True))
+        self.assertEqual(len(trayecto(d[:0], None, FPS, W)), 0)
 
     def test_visto_a_ratos(self):
         self.assertTrue(quietos(b(repuesto(range(0, 400, 40))), flujo(), FPS, W).all())

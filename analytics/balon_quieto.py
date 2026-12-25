@@ -19,6 +19,10 @@ FIRME_S, FIRME = 2.0, 0.6   # se le veía en más de esta parte de los últimos 
 FALTA_S = 1.5          # …y falta este tiempo con su sitio a la vista
 SALIDA_S = 0.4         # al arrancar se le ve de nuevo, ya lejos del sitio, en este tiempo (o en 4 fotogramas analizados)
 
+# elegir por trayectoria (medido a ciegas en e2b6 y 14f4: ver la ficha A-12)
+CONF_0, SALTO, HUECO = 0.2, 2.0, 0.05
+CLARO = 0.7                                                # así de claro vale aunque se vea suelto
+VEL_MAX, MEMORIA_S = 0.6, 1.0                              # lados de imagen por segundo; tiempo que se sigue sin verlo
 
 def fondo(meta: dict) -> dict | None:
     """Movimiento del fondo entre fotogramas: el medido o, con cámara fija, ninguno."""
@@ -124,10 +128,115 @@ def sobran(ball: pd.DataFrame, flow: dict | None, fps: float, lado: float, elegi
     return q
 
 
-def elige(cand: pd.DataFrame, flow: dict | None, fps: float, lado: float) -> tuple[pd.DataFrame, int]:
-    """(un candidato por fotograma: el de más confianza de los que no están quietos, fotogramas donde solo había algo quieto)."""
+def acumulado(flow: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(movimiento del fondo sumado hasta cada fotograma, a qué plano pertenece). Tras un corte se empieza de cero."""
+    ff = np.asarray(flow["frames"], int)
+    A, Z, pl = np.empty((len(ff), 3, 3)), np.eye(3), np.zeros(len(ff), int)
+    for k in range(len(ff)):
+        if k:
+            Z = flow["M"][k] @ Z if flow["ok"][k] else np.eye(3)
+            pl[k] = pl[k - 1] + (not flow["ok"][k])
+        A[k] = Z
+    return A, pl
+
+
+def entre(flow: dict | None, f0, p0, f1, p1, frames) -> np.ndarray:
+    """Dónde estaría en cada uno de `frames` algo visto en `p0` y en `p1`: recta sobre el terreno, contando lo que gira la
+    cámara. Sin movimiento medido, o con un corte en medio, recta en la imagen."""
+    fs = np.asarray(frames, int)
+    w = ((fs - f0) / (f1 - f0))[:, None]
+    a, b = np.tile(np.asarray(p0, float), (len(fs), 1)), np.tile(np.asarray(p1, float), (len(fs), 1))
+    if flow is not None and len(flow["frames"]):
+        if "_acum" not in flow:
+            flow["_acum"] = acumulado(flow)
+        A, pl = flow["_acum"]
+        ix = lambda f: np.clip(np.searchsorted(flow["frames"], f, side="right") - 1, 0, len(pl) - 1)
+        if pl[ix(f0)] == pl[ix(f1)]:
+            def lleva(p, f):
+                q = A[ix(fs)] @ np.linalg.inv(A[ix(f)]) @ np.array([p[0], p[1], 1.0])
+                return q[:, :2] / q[:, 2:]
+            a, b = lleva(p0, f0), lleva(p1, f1)
+    return (1 - w) * a + w * b
+
+
+def a_buscar(fr, xy, flow: dict | None, hueco: float, paso: int, cortes=()) -> dict[int, tuple[float, float]]:
+    """{fotograma: dónde mirar} para los fotogramas analizados (uno de cada `paso`) en los que falta el balón, si el hueco no pasa
+    de `hueco` fotogramas ni cruza un corte. Los de en medio de dos ya vistos no hacen falta: se interpolan."""
+    d = {}
+    for i in range(len(fr) - 1):
+        a, b = int(fr[i]), int(fr[i + 1])
+        if 1 < b - a <= hueco and not any(a < c <= b for c in cortes):
+            fs = range(a + paso, b, paso)
+            if len(fs):
+                d.update({f: (float(x), float(y)) for f, (x, y) in zip(fs, entre(flow, a, xy[i], b, xy[i + 1], fs))})
+    return d
+
+
+def trayecto(cand: pd.DataFrame, flow: dict | None, fps: float, lado: float, cortes=(), salto_f: float | None = None) -> np.ndarray:
+    """Las filas que forman la mejor trayectoria: una por fotograma como mucho. Cada candidato suma su confianza por encima de
+    CONF_0; seguir a otro cuesta si queda tan lejos sobre el fondo que casi roza VEL_MAX (más allá no se puede) y según lo que falte
+    entre medias, y empezar de nuevo cuesta SALTO. Una bota suelta no compensa ese coste; un balón que se ve varias veces, sí. Donde la trayectoria no pasa vale el más claro, si llega a CLARO.
+    `cortes` y `salto_f` (cada cuántos fotogramas se analiza) hacen falta cuando no hay movimiento medido."""
+    cand = cand.reset_index(drop=True)
+    vale = np.isfinite(cand[["x_px", "y_px", "conf"]].to_numpy(float)).all(axis=1)
+    d = cand[vale]
+    d = d.iloc[np.argsort(d["frame"].to_numpy(), kind="stable")]
+    fr, xy, gana = d["frame"].to_numpy(int), d[["x_px", "y_px"]].to_numpy(float), d["conf"].to_numpy(float) - CONF_0
+    n = len(d)
+    if not n:
+        return np.zeros(len(cand), bool)
+    # movimiento acumulado del fondo en cada fotograma, y a qué plano pertenece
+    acum, plano, paso = np.tile(np.eye(3), (n, 1, 1)), np.zeros(n, int), 1.0
+    if flow is not None and len(flow["frames"]):
+        ff = np.asarray(flow["frames"], int)
+        paso = float(np.median(np.diff(ff))) if len(ff) > 1 else 1.0
+        A, pl = acumulado(flow)
+        k = np.clip(np.searchsorted(ff, fr, side="right") - 1, 0, len(ff) - 1)
+        acum, plano = A[k], pl[k]
+    elif n > 1:
+        paso = float(salto_f or (np.median(np.diff(np.unique(fr))) if len(np.unique(fr)) > 1 else 1.0))
+    plano = plano + np.searchsorted(np.sort(np.asarray(list(cortes), int)), fr, side="right")
+    fondo_xy = np.einsum("nij,nj->ni", np.linalg.inv(acum), np.column_stack([xy, np.ones(n)]))
+    suma, antes = np.empty(n), np.full(n, -1)
+    mejor, mejores, ini = (0.0, -1), [], 0
+    for i in range(n):
+        while fr[i] - fr[ini] > MEMORIA_S * fps or plano[ini] != plano[i]:
+            ini += 1
+        j0 = int(np.searchsorted(fr, fr[i]))               # los de su mismo fotograma no son anteriores
+        base = mejores[j0 - 1] if j0 else (0.0, -1)
+        suma[i], antes[i] = base[0] - SALTO + gana[i], base[1]
+        if j0 > ini:
+            p = fondo_xy[ini:j0] @ acum[i].T
+            dt = (fr[i] - fr[ini:j0]) / fps
+            lejos = np.hypot(*(p[:, :2] / p[:, 2:] - xy[i]).T) / (max(3.0, CERCA * lado) + VEL_MAX * lado * dt)
+            v = np.where(lejos <= 1, suma[ini:j0] - SALTO / 2 * lejos ** 3 - HUECO * (dt * fps / paso - 1), -np.inf)
+            k = int(v.argmax())
+            if v[k] + gana[i] > suma[i]:
+                suma[i], antes[i] = v[k] + gana[i], ini + k
+        if suma[i] > mejor[0]:
+            mejor = (float(suma[i]), i)
+        mejores.append(mejor)
+    si, i = np.zeros(n, bool), mejor[1]
+    while i >= 0:
+        si[i] = True
+        i = antes[i]
+    fuera = np.zeros(len(cand), bool)
+    fuera[cand.index.get_indexer(d.index[si])] = True
+    f, conf = cand["frame"].to_numpy(), cand["conf"].to_numpy(float)
+    ya = set(f[fuera].tolist())
+    claros = np.flatnonzero(vale & (np.nan_to_num(conf) >= CLARO))
+    for i in claros[np.argsort(-conf[claros], kind="stable")]:
+        if f[i] not in ya:
+            fuera[i] = True
+            ya.add(f[i])
+    return fuera
+
+
+def elige(cand: pd.DataFrame, flow: dict | None, fps: float, lado: float, cortes=(), salto_f: float | None = None) -> tuple[pd.DataFrame, int]:
+    """(como mucho un candidato por fotograma: los que se mueven y siguen una trayectoria, fotogramas donde solo había algo quieto)."""
     if not len(cand):
         return cand, 0
-    q = quietos(cand, flow, fps, lado)
-    b = cand[~q].sort_values(["frame", "conf"], ascending=[True, False], kind="stable").drop_duplicates("frame").reset_index(drop=True)
-    return b, int(cand["frame"].nunique() - len(b))
+    cand = cand.reset_index(drop=True)
+    mueve = cand[~quietos(cand, flow, fps, lado)].reset_index(drop=True)
+    b = mueve[trayecto(mueve, flow, fps, lado, cortes, salto_f)].sort_values("frame", kind="stable").reset_index(drop=True)
+    return b, int(cand["frame"].nunique() - mueve["frame"].nunique())
