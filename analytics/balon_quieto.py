@@ -159,6 +159,19 @@ def entre(flow: dict | None, f0, p0, f1, p1, frames) -> np.ndarray:
     return (1 - w) * a + w * b
 
 
+def a_buscar(fr, xy, flow: dict | None, hueco: float, paso: int, cortes=()) -> dict[int, tuple[float, float]]:
+    """{fotograma: dónde mirar} para los fotogramas analizados (uno de cada `paso`) en los que falta el balón, si el hueco no pasa
+    de `hueco` fotogramas ni cruza un corte. Los de en medio de dos ya vistos no hacen falta: se interpolan."""
+    d = {}
+    for i in range(len(fr) - 1):
+        a, b = int(fr[i]), int(fr[i + 1])
+        if 1 < b - a <= hueco and not any(a < c <= b for c in cortes):
+            fs = range(a + paso, b, paso)
+            if len(fs):
+                d.update({f: (float(x), float(y)) for f, (x, y) in zip(fs, entre(flow, a, xy[i], b, xy[i + 1], fs))})
+    return d
+
+
 def trayecto(cand: pd.DataFrame, flow: dict | None, fps: float, lado: float, cortes=(), salto_f: float | None = None) -> np.ndarray:
     """Las filas que forman la mejor trayectoria: una por fotograma como mucho. Cada candidato suma su confianza por encima de
     CONF_0; seguir a otro cuesta si queda tan lejos sobre el fondo que casi roza VEL_MAX (más allá no se puede) y según lo que falte

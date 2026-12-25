@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from analytics.balon_quieto import elige, fondo, quietos, sobran, entre, trayecto  # noqa: E402
+from analytics.balon_quieto import elige, fondo, quietos, sobran, a_buscar, entre, trayecto  # noqa: E402
 
 FPS, W, N = 25, 1920, 500
 PASO = 3.0                                                # la cámara gira: el fondo se mueve 3 px por fotograma
@@ -77,6 +77,15 @@ class Quieto(unittest.TestCase):
         self.assertTrue(np.allclose(entre(None, 0, (0, 0), 20, (100, 40), [5]), [[25, 10]]))
         corte = dict(flow, ok=np.array([True] * 5 + [False] + [True] * 5)); corte.pop("_acum", None)
         self.assertTrue(np.allclose(entre(corte, 0, (0, 0), 20, (100, 40), [5]), [[25, 10]]))
+
+    def test_donde_busca_el_zoom(self):
+        """Uno de cada dos analizado: se busca en el 14 y el 16, no en los de en medio de dos vistos, ni en huecos largos o con corte."""
+        fr, xy = [10, 12, 18, 60], [(0, 0), (20, 0), (80, 0), (500, 0)]
+        self.assertEqual(a_buscar(fr, xy, None, 30, 2), {14: (40.0, 0.0), 16: (60.0, 0.0)})
+        self.assertEqual(a_buscar(fr, xy, None, 30, 2, cortes=[15]), {})
+        self.assertEqual(sorted(a_buscar(fr, xy, None, 30, 3)), [15])
+        self.assertEqual(sorted(a_buscar(fr, xy, None, 30, 1)), [11, 13, 14, 15, 16, 17])
+        self.assertEqual(a_buscar([], [], None, 30, 2), {})
 
     def test_uno_por_fotograma(self):
         d = b([(f, 300 + 10 * f + k, 600, .5) for f in range(0, 100, 2) for k in (0, 5)])

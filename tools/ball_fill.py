@@ -23,7 +23,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from analytics import pipeline as PL  # noqa: E402
-from analytics.balon_quieto import entre, fondo  # noqa: E402
+from analytics.balon_quieto import a_buscar, fondo  # noqa: E402
 
 MAX_GAP_S, WIN, ZOOM, CONF = 1.0, 320, 2.0, 0.08
 RADIO = 0.004                                         # del lado mayor de la imagen (8 px en 1920); medido en la ficha A-12
@@ -45,16 +45,10 @@ hcols = [f"h{i}" for i in range(9)]
 hframes = homs.index.to_numpy()
 
 # huecos y posiciones previstas
-need = {}
 paso = max(a.stride, int(meta.get("frame_stride") or 1))
 flow = fondo(dict(meta, camera_flow=str(out / "camera_flow.npz") if (out / "camera_flow.npz").exists() else None))
 fr, xs, ys = raw["frame"].to_numpy(), raw["x_px"].to_numpy(), raw["y_px"].to_numpy()
-for i in range(len(fr) - 1):
-    f0, f1 = int(fr[i]), int(fr[i + 1])
-    if 1 < f1 - f0 <= MAX_GAP_S * fps and not any(f0 < c <= f1 for c in meta.get("camera_cuts") or []):   # no entre dos planos
-        fs = range(f0 + paso, f1, paso)
-        for f, (x, y) in zip(fs, entre(flow, f0, (xs[i], ys[i]), f1, (xs[i + 1], ys[i + 1]), fs)):
-            need[f] = (float(x), float(y))
+need = a_buscar(fr, np.column_stack([xs, ys]), flow, fps * MAX_GAP_S, paso, meta.get("camera_cuts") or [])
 print(f"detecciones {len(fr)} · fotogramas a buscar {len(need)}", flush=True)
 
 det, _, det_kw, _, backend = PL.load_models(PL.Settings())
