@@ -27,6 +27,10 @@ here.*
   equipos. En los ya analizados, pulsa «Actualizar cifras»: tarda unos minutos y conserva tus nombres y correcciones.
 - **Sin jugadores repetidos:** a veces la misma persona llevaba dos recuadros a la vez y contaba doble en los metros y en el
   número de jugadores (entre el 0,7 y el 1,4 % de las detecciones en cuatro partidos amateur).
+- **El balón es el que se mueve:** el punto de penalti, una mancha del césped o el balón de repuesto en la banda ya no cuentan como
+  balón. En 6 partidos amateur eran entre el 11 y el 51 % de los candidatos. Sale balón durante menos tiempo que antes, porque
+  parte era falso. En un partido con un balón de repuesto a la vista aparecieron 11 jugadas que antes tapaba. En los saques se
+  guarda el último segundo. Un balón de otro juego que se mueva junto a la banda todavía puede confundirse.
 - **Menos recuadros falsos:** se descartan los que son anchos y bajos casi todo el tiempo: focos, vallas y gente sentada (hasta
   el 2,4 % de las detecciones en un partido amateur, sin perder ninguno de los 110 jugadores comprobados). La gente de pie junto
   a la banda todavía puede contar como jugador.
@@ -159,6 +163,10 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   review the teams. For matches you already analysed, press "Update figures": it takes minutes and keeps your names and corrections.
 - **No repeated players:** sometimes the same person carried two boxes at once and counted twice in metres and in the number
   of players (0.7–1.4% of detections in four amateur matches).
+- **The ball is the one that moves:** the penalty spot, a mark on the grass or a spare ball by the touchline no longer count as the
+  ball. In 6 amateur matches they were between 11 and 51% of the candidates. The ball is now located for less time than before,
+  because part of it was false. In a match with a spare ball in view, 11 plays it used to hide showed up. For kicks from a
+  standing ball, the last second is kept. A ball from another game moving by the touchline can still be mistaken for it.
 - **Fewer false boxes:** boxes that are wide and low almost all the time are dropped: floodlights, fences and seated people (up to
   2.4% of detections in one amateur match, without losing any of the 110 players checked). People standing by the touchline can
   still count as players.

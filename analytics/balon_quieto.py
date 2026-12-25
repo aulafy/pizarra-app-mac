@@ -1,0 +1,133 @@
+"""Lo que el detector llama balón y no se mueve: el balón de repuesto en la banda, el punto de penalti, una mancha del césped.
+
+Se busca en la imagen y respecto al fondo, con el movimiento de cámara ya medido (camera_flow.npz), sin mirar los metros: con
+el campo mal calibrado, el mismo balón de repuesto cambia de sitio 15 m. Un candidato que sigue pegado al fondo QUIETO_S
+segundos o más no está en juego. Si es un balón parado de verdad (saque, falta), se guarda el último segundo, para no perder de
+dónde sale el pase: se nota en que sale rodando, o en que deja de verse de golpe con su sitio a la vista.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+QUIETO_S = 2.0         # pegado al fondo este tiempo o más = quieto
+VISTAS = 8             # y visto al menos estas veces
+OLVIDO_S = 8.0         # se le sigue esperando este tiempo sin verlo (lo tapa un jugador, gana otro candidato)
+CERCA = 0.004          # parte del lado largo de la imagen (8 px en 1920) que puede bailar; nunca menos de 3 px
+ARRANQUE_S = 1.0       # lo que se guarda antes de echar a rodar
+FIRME_S, FIRME = 2.0, 0.6   # se le veía en más de esta parte de los últimos segundos…
+FALTA_S = 1.5          # …y falta este tiempo con su sitio a la vista
+SALIDA_S = 0.4         # al arrancar se le ve de nuevo, ya lejos del sitio, en este tiempo (o en 4 fotogramas analizados)
+
+
+def fondo(meta: dict) -> dict | None:
+    """Movimiento del fondo entre fotogramas: el medido o, con cámara fija, ninguno."""
+    tam = (float(meta["width"]), float(meta["height"])) if meta.get("width") and meta.get("height") else None
+    if meta.get("fixed_camera"):
+        cortes = [int(c) for c in meta.get("camera_cuts") or [] if c > 0]                # quieta, salvo donde cambia de plano
+        fr = np.array(sorted({*range(0, int(meta.get("frames") or 1), int(meta.get("frame_stride") or 1)), 0, *cortes}))
+        return dict(frames=fr, M=np.tile(np.eye(3), (len(fr), 1, 1)), ok=~np.isin(fr, cortes), size=tam)
+    if meta.get("camera_flow"):
+        from pathlib import Path
+
+        from .stabilize import load
+        return dict(load(Path(meta["camera_flow"])), size=tam)
+    return None
+
+
+def _mueve(M, x, y):
+    p = M @ np.array([x, y, 1.0])
+    return p[0] / p[2], p[1] / p[2]
+
+
+def quietos(ball: pd.DataFrame, flow: dict | None, fps: float, lado: float) -> np.ndarray:
+    """Un valor por fila de `ball` (puede haber varias por fotograma): True si está quieta y no es el arranque de un saque.
+    `lado`: el lado largo de la imagen, en píxeles."""
+    fuera = np.zeros(len(ball), bool)
+    if flow is None or not len(ball) or not len(flow["frames"]):
+        return fuera
+    fr = ball["frame"].to_numpy(int)
+    xy = ball[["x_px", "y_px"]].to_numpy(float)
+    por = {}
+    analizados = np.asarray(flow["frames"], int)
+    ancho, alto = flow.get("size") or (lado, lado)
+    for i in np.flatnonzero(np.isfinite(xy).all(axis=1)):
+        por.setdefault(int(fr[i]), []).append(int(i))
+    tol, olvido = max(3.0, CERCA * lado), OLVIDO_S * fps
+    paso = float(np.median(np.diff(analizados))) if len(analizados) > 1 else 1.0
+    salida = max(SALIDA_S * fps, 4 * paso)                 # con pocos fotogramas analizados por segundo, más tiempo
+    vivos, hechos = [], []                                 # cada sitio: posición ahora, posición inicial llevada, filas
+    pasos = {int(f): k for k, f in enumerate(flow["frames"])}
+    for f in range(min(min(por, default=0), int(flow["frames"][0])), max(max(por, default=-1), int(flow["frames"][-1])) + 1):
+        k = pasos.get(f)
+        if k is not None and k > 0:
+            if flow["ok"][k]:
+                M = flow["M"][k]
+                for s in vivos:
+                    s["p"], s["p0"] = _mueve(M, *s["p"]), _mueve(M, *s["p0"])
+            else:                                          # corte de plano: no se sabe adónde ha ido el fondo
+                hechos += vivos; vivos = []
+        if k is not None:
+            for s in vivos:
+                x, y = s["p"]
+                if f > s["f"][-1] and 0 <= x < ancho and 0 <= y < alto:
+                    s["sin"] += paso
+        if f not in por:
+            continue
+        sigue = []
+        for s in vivos:
+            (sigue if f - s["f"][-1] <= olvido else hechos).append(s)
+        vivos = sigue
+        for i in por[f]:
+            d = [np.hypot(xy[i, 0] - s["p"][0], xy[i, 1] - s["p"][1]) for s in vivos]
+            j = int(np.argmin(d)) if d else -1
+            # el fondo medido se desvía un poco: se corrige despacio, y un balón que rueda lento se delata con p0
+            if j >= 0 and d[j] <= tol and np.hypot(xy[i, 0] - vivos[j]["p0"][0], xy[i, 1] - vivos[j]["p0"][1]) <= \
+                    tol * (2 + (f - vivos[j]["f"][0]) / (10 * fps)):
+                s = vivos[j]
+                s["p"] = tuple(.8 * a + .2 * b for a, b in zip(s["p"], xy[i]))
+                s["i"].append(i); s["f"].append(f); s["v"] = []; s["sin"] = 0
+            else:
+                vivos.append(dict(p=tuple(xy[i]), p0=tuple(xy[i]), i=[i], f=[f], v=[], sin=0))
+        for s in vivos:                                    # lo más cercano a cada sitio, medido sobre el fondo
+            if 0 < f - s["f"][-1] <= salida:
+                s["v"].append((f - s["f"][-1], min(np.hypot(xy[i, 0] - s["p"][0], xy[i, 1] - s["p"][1]) for i in por[f])))
+    for s in hechos + vivos:
+        if len(s["i"]) < VISTAS or s["f"][-1] - s["f"][0] < QUIETO_S * fps:
+            continue
+        ids, fs = np.array(s["i"]), np.array(s["f"])
+        fuera[ids] = True
+        if _arranca(s["v"], fps, tol, lado) or _se_fue(s, analizados, fps):
+            fuera[ids[fs >= fs[-1] - ARRANQUE_S * fps]] = False
+    return fuera
+
+
+def _se_fue(s, analizados, fps) -> bool:
+    """¿Se lo han llevado? Se le veía casi siempre y deja de verse de golpe con su sitio a la vista. Un objeto fijo seguiría."""
+    f = np.array(s["f"]); antes = analizados[(analizados > f[-1] - FIRME_S * fps) & (analizados <= f[-1])]
+    return len(antes) >= 4 and np.isin(antes, f).mean() >= FIRME and s["sin"] >= FALTA_S * fps
+
+
+def _arranca(v, fps, tol, lado) -> bool:
+    """¿Sale rodando? `v`: (fotogramas desde la última vez en su sitio, distancia al sitio) de lo que se ve justo después. Al
+    menos 3 veces, cada vez más lejos y a una velocidad posible."""
+    return (len(v) >= 3 and v[-1][1] > 2 * tol and all(x <= tol + .6 * lado * k / fps for k, x in v)
+            and all(b[1] >= a[1] - tol for a, b in zip(v, v[1:])))
+
+
+def sobran(ball: pd.DataFrame, flow: dict | None, fps: float, lado: float, elegido: bool = False) -> np.ndarray:
+    """Las filas que se quitan al calcular. Si `elige` ya decidió sobre las detecciones, solo se mira lo que añadió después la
+    búsqueda con zoom (`src` roi o wasb): volver a juzgarlas mezcladas podría borrar un saque ya dado por bueno."""
+    q = quietos(ball, flow, fps, lado)
+    if elegido:
+        q &= ball["src"].isin(["roi", "wasb"]).to_numpy() if "src" in ball else False
+    return q
+
+
+def elige(cand: pd.DataFrame, flow: dict | None, fps: float, lado: float) -> tuple[pd.DataFrame, int]:
+    """(un candidato por fotograma: el de más confianza de los que no están quietos, fotogramas donde solo había algo quieto)."""
+    if not len(cand):
+        return cand, 0
+    q = quietos(cand, flow, fps, lado)
+    b = cand[~q].sort_values(["frame", "conf"], ascending=[True, False], kind="stable").drop_duplicates("frame").reset_index(drop=True)
+    return b, int(cand["frame"].nunique() - len(b))

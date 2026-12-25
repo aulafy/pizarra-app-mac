@@ -135,6 +135,17 @@ if __name__ == "__main__":
         if _cf is not None and not meta.get("fixed_camera"):
             from analytics.stabilize import save as _save_cf
             _save_cf(_cf, out / "camera_flow.npz")
+        # el balón es el candidato de más confianza de los que se mueven (analytics/balon_quieto.py)
+        _cand = meta.pop("_ball_candidates", None)
+        (out / "ball_candidates.csv").unlink(missing_ok=True)
+        if _cand is not None and len(_cand):
+            from analytics.balon_quieto import elige, fondo
+            _cand.to_csv(out / "ball_candidates.csv", index=False)
+            _fl = fondo(dict(meta, camera_flow=str(out / "camera_flow.npz") if (out / "camera_flow.npz").exists() else None))
+            ball, _solo = elige(_cand, _fl, meta["fps"], float(max(meta["width"], meta["height"])))
+            meta["ball_chosen"], meta["ball_only_still_frames"] = _fl is not None, _solo
+            ball.to_csv(out / "ball_raw.csv", index=False)
+            print(f"balón: {len(ball)} fotogramas; en otros {_solo} solo había algo quieto", flush=True)
         # balón poco visto (lejos, pequeño): buscarlo con zoom donde debería estar (tools/ball_fill.py)
         if len(ball) and ball["frame"].nunique() < 0.4 * meta["frames"]:
             (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))

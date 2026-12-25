@@ -788,7 +788,7 @@ def extract(video: Path, s: Settings, avance: Path | None = None) -> tuple[pd.Da
     prev_hist = None
     segment = 0
 
-    rows, ball_rows, hom_rows, cuts, hom_ok = [], [], [], [], 0
+    rows, ball_rows, cand_rows, hom_rows, cuts, hom_ok = [], [], [], [], [], 0
     kit_v: dict[int, list[float]] = defaultdict(list)  # brillo de la camiseta por cluster
     kit_bgr: dict[int, list[np.ndarray]] = defaultdict(list)  # color medio de la camiseta por cluster
     total = info.total_frames if s.max_frames is None else min(info.total_frames, s.max_frames)
@@ -808,7 +808,7 @@ def extract(video: Path, s: Settings, avance: Path | None = None) -> tuple[pd.Da
                     id_offset=id_offset, max_id=max_id, segment=segment, prev_hist=prev_hist, hom_ok=hom_ok,
                     uniones=uniones, team_votes=team_votes, other_cols=other_cols, track_cols=track_cols, cal_n=cal_n,
                     off_n=off_n, track_v=track_v, track_kit=track_kit)
-    listas = dict(rows=rows, ball_rows=ball_rows, hom_rows=hom_rows, cuts=cuts, flow_rows=flow_rows)
+    listas = dict(rows=rows, ball_rows=ball_rows, cand_rows=cand_rows, hom_rows=hom_rows, cuts=cuts, flow_rows=flow_rows)
     desde = 0
     if previo:
         desde, fit_seconds, tracker = e0["siguiente"], e0["fit_seconds"], e0["tracker"]
@@ -867,12 +867,13 @@ def extract(video: Path, s: Settings, avance: Path | None = None) -> tuple[pd.Da
         # (detección, movimiento de cámara y campo lanzados arriba, en paralelo)
 
         balls = d[d.class_id == BALL]
-        if len(balls):
-            b = balls[int(np.argmax(balls.confidence))]
-            bxy = b.get_anchors_coordinates(sv.Position.CENTER)
-            bm = to_pitch(H, b.get_anchors_coordinates(sv.Position.BOTTOM_CENTER))[0]
-            ball_rows.append(dict(frame=f, x_px=bxy[0, 0], y_px=bxy[0, 1], x=bm[0], y=bm[1],
-                                  conf=float(b.confidence[0])))
+        if len(balls):                                     # todos: el de más confianza puede ser el de repuesto
+            bxy = balls.get_anchors_coordinates(sv.Position.CENTER)
+            bm = to_pitch(H, balls.get_anchors_coordinates(sv.Position.BOTTOM_CENTER))
+            de_f = [dict(frame=f, x_px=p[0], y_px=p[1], x=q[0], y=q[1], conf=float(c))
+                    for p, q, c in zip(bxy, bm, balls.confidence)]
+            cand_rows.extend(de_f)
+            ball_rows.append(max(de_f, key=lambda r: r["conf"]))
 
         # personas: las de confianza baja solo sirven para continuar tracks (ByteTrack no abre tracks con ellas)
         people = d[(d.class_id != BALL) & (d.confidence >= TRACK_LOW_CONF)]
@@ -1016,4 +1017,7 @@ def extract(video: Path, s: Settings, avance: Path | None = None) -> tuple[pd.Da
         meta["_camera_flow"] = dict(frames=np.array([r[0] for r in flow_rows]), M=np.array([r[1] for r in flow_rows]),
                                     ok=np.array([r[2] for r in flow_rows]), inliers=np.array([r[3] for r in flow_rows]),
                                     stride=s.frame_stride)
+    # si se reanuda un análisis empezado con otra versión, faltan los candidatos del principio: mejor ninguno que a medias
+    if {r["frame"] for r in cand_rows} == {r["frame"] for r in ball_rows}:
+        meta["_ball_candidates"] = pd.DataFrame(cand_rows, columns=["frame", "x_px", "y_px", "x", "y", "conf"])
     return dets, ball, homs, meta
