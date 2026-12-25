@@ -40,6 +40,8 @@ here.*
   puede salir quien se mueve por la banda.
 - **El Mac ya no se duerme durante un análisis:** antes, con el reposo automático, un partido largo se quedaba parado. La pantalla
   sí se apaga; con la tapa cerrada se duerme igual.
+- **La app dice en qué fase va el análisis en cuanto empieza:** antes, en una fase larga podía seguir enseñando la anterior y parecer
+  colgada.
 - **Pequeñas mejoras:** la app explica que el porcentaje de balón cuenta también el juego parado, da un consejo más para grabar
   (el público, a tu espalda) y la guía de bienvenida ya no tapa la ventana de subir partido.
 - **Menos recuadros falsos:** se descartan los que son anchos y bajos casi todo el tiempo: focos, vallas y gente sentada (hasta
@@ -187,6 +189,8 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   Anyone moving along the line can still appear.
 - **The Mac no longer goes to sleep during an analysis:** before, automatic sleep could pause a long match. The display still turns
   off, and closing the lid still puts it to sleep.
+- **The app shows each analysis step as soon as it starts:** before, during a long step it could keep showing the previous one and
+  look stuck.
 - **Small improvements:** the app explains that the ball percentage also counts stoppages, gives one more filming tip
   (spectators behind you), and the welcome guide no longer covers the upload window.
 - **Fewer false boxes:** boxes that are wide and low almost all the time are dropped: floodlights, fences and seated people (up to

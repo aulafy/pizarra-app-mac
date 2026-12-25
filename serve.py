@@ -13,8 +13,10 @@ Uso: .venv/bin/python serve.py [puerto]
 """
 from __future__ import annotations
 
+import codecs
 import contextlib
 import fcntl
+import io
 import json
 import math
 import os
@@ -99,6 +101,18 @@ ENCOLAR = threading.Lock()                                 # comprobar estado + 
 RUN: dict = dict(mid=None, cancel=False, proc=None, stage=None)   # el trabajo en marcha (solo hay uno cada vez)
 TRABAJO = ROOT / "output" / ".trabajo.json"                # proceso en marcha, por si Pizarra se cierra de golpe
 PREVIO = ROOT / "output" / ".previo"                        # copia del análisis anterior mientras se hace el nuevo
+
+
+def _salida(p: subprocess.Popen, log=None):
+    """Lo que va escribiendo el proceso, en cuanto lo escribe. `read(512)` espera a tener 512 letras: el aviso de una fase larga y
+    callada se quedaba sin leer y la app parecía parada en la anterior."""
+    dec = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), True)
+    while datos := p.stdout.buffer.read1(4096):
+        texto = dec.decode(datos)
+        if log:
+            log.write(texto); log.flush()
+        if texto:
+            yield texto
 
 
 def _popen(cmd: list, **kw) -> subprocess.Popen:
@@ -492,11 +506,7 @@ def run_recalibration(mid: str) -> None:
     p = _popen([PY, "recalibrate.py", mid, "--video", str(video), "--manual", *mode],
                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     buf, last = "", 0.0
-    while True:
-        chunk = p.stdout.read(256)
-        if not chunk:
-            break
-        log.write(chunk)
+    for chunk in _salida(p, log):
         buf = (buf + chunk)[-2000:]
         if time.time() - last > 1:
             last = time.time()
@@ -796,14 +806,10 @@ def run_analysis(mid: str, video: Path) -> None:
     buf = ""
     last = 0.0
     cur_step, post_best = None, 0.0
-    while True:
-        chunk = p.stdout.read(512)
-        if not chunk:
-            break
-        log.write(chunk)
+    for chunk in _salida(p, log):
         buf = (buf + chunk)[-2000:]
         now = time.time()
-        if now - last < 1:
+        if now - last < 1 and "PASO:" not in chunk:            # un cambio de fase no se salta nunca
             continue
         last = now
         cur_step, frac = post_progress(buf, cur_step)
