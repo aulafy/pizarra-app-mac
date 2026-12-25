@@ -40,6 +40,10 @@ here.*
   puede salir quien se mueve por la banda.
 - **El Mac ya no se duerme durante un análisis:** antes, con el reposo automático, un partido largo se quedaba parado. La pantalla
   sí se apaga; con la tapa cerrada se duerme igual.
+- **Las cifras de un partido entero se calculan antes:** el control del campo, que en 90 minutos podía llevar unas dos horas, usa varios
+  núcleos. En los primeros 7,6 minutos de un partido, de 379 a 169 segundos, con el mismo resultado.
+- **Marcar el campo a mano tarda mucho menos en partidos largos:** se aprovecha el movimiento de la cámara que ya midió el análisis, en
+  vez de recorrer el vídeo entero otra vez.
 - **La app dice en qué fase va el análisis en cuanto empieza:** antes, en una fase larga podía seguir enseñando la anterior y parecer
   colgada.
 - **Pequeñas mejoras:** la app explica que el porcentaje de balón cuenta también el juego parado, da un consejo más para grabar
@@ -189,6 +193,10 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   Anyone moving along the line can still appear.
 - **The Mac no longer goes to sleep during an analysis:** before, automatic sleep could pause a long match. The display still turns
   off, and closing the lid still puts it to sleep.
+- **The figures of a full match are worked out sooner:** the pitch check, which could take about two hours for 90 minutes, now uses
+  several cores. On the first 7.6 minutes of a match, from 379 to 169 seconds, with the same result.
+- **Marking the pitch by hand is much quicker on long matches:** it reuses the camera movement already measured by the analysis
+  instead of going through the whole video again.
 - **The app shows each analysis step as soon as it starts:** before, during a long step it could keep showing the previous one and
   look stuck.
 - **Small improvements:** the app explains that the ball percentage also counts stoppages, gives one more filming tip

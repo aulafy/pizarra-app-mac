@@ -305,9 +305,9 @@ def line_pixels(img: np.ndarray, max_pts: int = 4000, seed: int = 0, subpixel: b
 def _thin(mask: np.ndarray) -> np.ndarray:
     m = (mask > 0).astype(np.uint8); skel = np.zeros_like(m)
     el = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
-    while m.any():
+    while cv2.countNonZero(m):                            # con 0 y 1, restar es «m y no la dilatada»
         er = cv2.erode(m, el)
-        skel |= m & ~cv2.dilate(er, el) & 1
+        cv2.bitwise_or(skel, cv2.subtract(m, cv2.dilate(er, el)), skel)
         m = er
     return skel
 
