@@ -430,7 +430,7 @@ form.onsubmit = (e) => {
   xhr.upload.onload = () => { if (paquete) $("upText").textContent = "Comprobando el partido…"; };
   xhr.onload = () => {
     uploading = null;
-    if (xhr.status === 201) { closeUpload(); toast(paquete ? "Partido importado, con su análisis y sus notas." : "Partido subido. El análisis ha empezado."); refresh(); }
+    if (xhr.status === 201) { closeUpload(); toast(paquete ? "Partido importado, con su análisis y sus notas." : "Partido subido. El análisis ha empezado: deja el ordenador enchufado y con la tapa abierta. Si se corta, seguirá donde estaba.", 9000); refresh(); }
     else { $("upText").textContent = `Error: ${xhr.responseText || xhr.statusText}`; validate(); }
   };
   xhr.onerror = () => { uploading = null; $("upText").textContent = "Error de conexión al subir el vídeo."; validate(); };

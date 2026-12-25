@@ -267,7 +267,7 @@ window.PIZARRA_EN = {
 "Resultado quitado": "Score removed",
 "Partido borrado": "Match deleted",
 "La subida está en curso. ¿Cancelarla?": "The upload is in progress. Cancel it?",
-"Partido subido. El análisis ha empezado.": "Match uploaded. The analysis has started.",
+"Partido subido. El análisis ha empezado: deja el ordenador enchufado y con la tapa abierta. Si se corta, seguirá donde estaba.": "Match uploaded. The analysis has started: keep the computer plugged in and the lid open. If it stops, it will pick up where it left off.",
 "Error de conexión al subir el vídeo.": "Connection error while uploading the video.",
 "Clip de demostración": "Demo clip",
 "Sin posesión estimada aún": "No possession estimate yet",
