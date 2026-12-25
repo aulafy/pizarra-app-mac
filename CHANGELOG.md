@@ -36,7 +36,8 @@ here.*
   22). La búsqueda con zoom solo acepta lo que aparece donde se esperaba. En 10 minutos de un partido, los pases y pérdidas
   bajan de 34 a 16: la mayoría de los que se van eran botas, pero 3 o 4 parecían buenos. Aún faltan jugadas reales.
 - **Quien mira desde la banda ya no cuenta como jugador:** público, técnicos y suplentes parados junto a la línea. En el partido más
-  afectado, un equipo tenía 13,7 personas a la vez y ahora 12,5. Aún se cuela quien se mueve por la banda, como el linier.
+  afectado, quienes salían en el campo sin equipo bajan de 4,2 a 3,1 a la vez; en los equipos casi no cambia (de 9,4 a 9,3). Aún
+  puede salir quien se mueve por la banda.
 - **El Mac ya no se duerme durante un análisis:** antes, con el reposo automático, un partido largo se quedaba parado. La pantalla
   sí se apaga; con la tapa cerrada se duerme igual.
 - **Pequeñas mejoras:** la app explica que el porcentaje de balón cuenta también el juego parado, da un consejo más para grabar
@@ -182,8 +183,8 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   zoomed search only accepts what shows up where it was expected. In 10 minutes of one match, passes and turnovers drop from 34
   to 16: most of those removed were boots, but 3 or 4 looked real. Real plays are still missing.
 - **People watching from the touchline no longer count as players:** spectators, coaches and substitutes standing by the line. In the
-  most affected match, one team had 13.7 people at a time and now has 12.5. Anyone moving along the line, such as the assistant referee,
-  can still slip in.
+  most affected match, people shown on the pitch without a team drop from 4.2 to 3.1 at a time; the teams barely change (9.4 to 9.3).
+  Anyone moving along the line can still appear.
 - **The Mac no longer goes to sleep during an analysis:** before, automatic sleep could pause a long match. The display still turns
   off, and closing the lid still puts it to sleep.
 - **Small improvements:** the app explains that the ball percentage also counts stoppages, gives one more filming tip
