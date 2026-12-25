@@ -148,7 +148,7 @@ if __name__ == "__main__":
             ball.to_csv(out / "ball_raw.csv", index=False)
             print(f"balón: {len(ball)} fotogramas; en otros {_solo} solo había algo quieto", flush=True)
         # balón poco visto (lejos, pequeño): buscarlo con zoom donde debería estar (tools/ball_fill.py)
-        if len(ball) and ball["frame"].nunique() < 0.8 * meta["frames"] / max(1, meta.get("frame_stride") or 1):
+        if len(ball) and ball["frame"].nunique() < 0.8 * -(-meta["frames"] // max(1, meta.get("frame_stride") or 1)):
             (out / "meta.json").write_text(json.dumps(meta, indent=2, default=float))
             import subprocess as _sp
             step("Buscando el balón con zoom")
