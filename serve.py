@@ -13,6 +13,7 @@ Uso: .venv/bin/python serve.py [puerto]
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import math
@@ -887,12 +888,32 @@ def avisar(mid: str) -> None:
                     "-e", "end run", "--", txt, nombre], capture_output=True, timeout=10)
 
 
+@contextlib.contextmanager
+def despierto():
+    """El Mac no entra en reposo mientras se analiza: un partido entero tarda horas y, dormido, no avanza. La pantalla sí se puede
+    apagar. Con la tapa cerrada se duerme igual. No cambia ningún ajuste: `caffeinate` acaba con el trabajo o con el servidor."""
+    p = None
+    if sys.platform == "darwin":
+        try:
+            p = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:                                   # sin esto se analiza igual
+            print(f"reposo: {e}", flush=True)
+    try:
+        yield p
+    finally:
+        if p:
+            p.terminate()
+            p.wait()
+
+
 def worker() -> None:
     while True:
         kind, mid = jobs.get()
         RUN.update(mid=mid, cancel=False, proc=None, stage=None, progress=0.0, reloj=None)
         try:
-            {"numbers": _job_numbers, "recalibrate": _job_recalibrate, "metrics": _job_metrics}.get(kind, _job_analyze)(mid)
+            with despierto():
+                {"numbers": _job_numbers, "recalibrate": _job_recalibrate, "metrics": _job_metrics}.get(kind, _job_analyze)(mid)
         except Exception as e:  # noqa: BLE001
             try:
                 if RUN["cancel"]:                          # también si el proceso parado ha dado otro error
