@@ -453,17 +453,21 @@ def _protected(x, y, pitch=None):
     return any(np.hypot(x - sx, y - sy) <= 3.0 for sx, sy in (pitch or DEFAULT).spots())
 
 
-def ball_track(ball: pd.DataFrame, n_frames: int, valid_frames: set[int] | None = None) -> pd.DataFrame:
+def ball_track(ball: pd.DataFrame, n_frames: int, valid_frames: set[int] | None = None, cortes=()) -> pd.DataFrame:
+    """`cortes`: fotogramas donde empieza otro plano; no se rellena de uno a otro."""
     full = pd.DataFrame({"frame": np.arange(n_frames)})
     b = full.merge(ball[["frame", "x", "y", "x_px", "y_px"]], on="frame", how="left")
     b["detected"] = np.isfinite(b[["x_px", "y_px"]]).all(axis=1)
-    b[["x_px", "y_px"]] = _fill_pairs(b[["x_px", "y_px"]], BALL_GAP_FRAMES)
+    plano = np.searchsorted(np.sort(np.asarray(list(cortes), int)), b["frame"].to_numpy(), side="right")
+    for i in b.groupby(plano).groups.values():
+        b.loc[i, ["x_px", "y_px"]] = _fill_pairs(b.loc[i, ["x_px", "y_px"]], BALL_GAP_FRAMES)
     if valid_frames is None:
-        b[["x", "y"]] = _fill_pairs(b[["x", "y"]], BALL_GAP_FRAMES)
+        for i in b.groupby(plano).groups.values():
+            b.loc[i, ["x", "y"]] = _fill_pairs(b.loc[i, ["x", "y"]], BALL_GAP_FRAMES)
     else:
         valid = b["frame"].isin(valid_frames)
         b.loc[~valid, ["x", "y"]] = np.nan
-        runs = (~valid).cumsum()
+        runs = (~valid).cumsum() * (plano.max() + 1 if len(plano) else 1) + plano
         for _, indices in b[valid].groupby(runs[valid]).groups.items():
             b.loc[indices, ["x", "y"]] = _fill_pairs(b.loc[indices, ["x", "y"]], BALL_GAP_FRAMES)
     return b
@@ -886,7 +890,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
     shape = team_shape(tracks)
     ball_raw = clean_ball(ball_raw, fps, pitch, float(meta.get("width") or 1920))
     meta["ball_rejected_pct"] = round(100 * ball_raw.attrs.get("ball_rejected", 0.0), 1)
-    ball = ball_track(ball_raw, meta["frames"], valid_frames=valid_frames)
+    ball = ball_track(ball_raw, meta["frames"], valid_frames=valid_frames, cortes=meta.get("camera_cuts") or [])
     from .ball_jumps import mask_jumps
     jumps = mask_jumps(ball, fps, valid_frames)
     meta["ball_jump_frames"] = sorted(jumps)

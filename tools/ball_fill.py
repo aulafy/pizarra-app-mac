@@ -1,9 +1,10 @@
 """Recupera el balón en los huecos: lo busca DONDE DEBERÍA ESTAR, con más resolución.
 
 El detector mira el fotograma entero a 1024 px y un balón lejano mide 5-8 px: se pierde. Entre dos detecciones
-separadas ≤ MAX_GAP_S se predice su posición (interpolación lineal en la imagen), se recorta una ventana alrededor,
-se amplía ×ZOOM y se pasa el detector con umbral bajo. Solo vale un candidato cercano a la trayectoria prevista
-(radio que crece con la distancia a la detección conocida más próxima). Nunca se inventa: si no hay candidato,
+separadas ≤ MAX_GAP_S se predice su posición (recta sobre el terreno, contando el giro de la cámara), se recorta una ventana alrededor,
+se amplía ×ZOOM y se pasa el detector con umbral bajo. Solo vale un candidato casi en el punto previsto (RADIO): el zoom
+confirma por dónde iba el balón; más lejos, casi todo lo que encuentra son botas. Se mira en los fotogramas que se analizaron
+sin verlo, no en los de en medio. Nunca se inventa: si no hay candidato,
 el hueco sigue siendo hueco. Las filas nuevas se añaden a ball_raw.csv con `src=roi` (copia: ball_raw_prefill.csv).
 Uso: .venv/bin/python tools/ball_fill.py <clip> [--no-recompute]
 """
@@ -22,8 +23,10 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from analytics import pipeline as PL  # noqa: E402
+from analytics.balon_quieto import entre, fondo  # noqa: E402
 
-MAX_GAP_S, WIN, ZOOM, CONF = 2.0, 320, 2.0, 0.08
+MAX_GAP_S, WIN, ZOOM, CONF = 1.0, 320, 2.0, 0.08
+RADIO = 0.004                                         # del lado mayor de la imagen (8 px en 1920); medido en la ficha A-12
 
 ap = argparse.ArgumentParser(); ap.add_argument("clip"); ap.add_argument("--no-recompute", action="store_true")
 ap.add_argument("--stride", type=int, default=1)
@@ -43,13 +46,15 @@ hframes = homs.index.to_numpy()
 
 # huecos y posiciones previstas
 need = {}
+paso = max(a.stride, int(meta.get("frame_stride") or 1))
+flow = fondo(dict(meta, camera_flow=str(out / "camera_flow.npz") if (out / "camera_flow.npz").exists() else None))
 fr, xs, ys = raw["frame"].to_numpy(), raw["x_px"].to_numpy(), raw["y_px"].to_numpy()
 for i in range(len(fr) - 1):
     f0, f1 = int(fr[i]), int(fr[i + 1])
-    if 1 < f1 - f0 <= MAX_GAP_S * fps:
-        for f in range(f0 + 1, f1, a.stride):
-            w = (f - f0) / (f1 - f0)
-            need[f] = (xs[i] + w * (xs[i + 1] - xs[i]), ys[i] + w * (ys[i + 1] - ys[i]), min(f - f0, f1 - f))
+    if 1 < f1 - f0 <= MAX_GAP_S * fps and not any(f0 < c <= f1 for c in meta.get("camera_cuts") or []):   # no entre dos planos
+        fs = range(f0 + paso, f1, paso)
+        for f, (x, y) in zip(fs, entre(flow, f0, (xs[i], ys[i]), f1, (xs[i + 1], ys[i + 1]), fs)):
+            need[f] = (float(x), float(y))
 print(f"detecciones {len(fr)} · fotogramas a buscar {len(need)}", flush=True)
 
 det, _, det_kw, _, backend = PL.load_models(PL.Settings())
@@ -80,8 +85,8 @@ for i_need, f in enumerate(sorted(need)):
     buf[f] = img
     for k_ in [k_ for k_ in buf if k_ < f - 2]:
         del buf[k_]
-    px, py, dk = need[f]
-    radius = 25 + 6 * dk                                  # cuanto más lejos de lo conocido, más margen
+    px, py = need[f]
+    radius = max(4.0, RADIO * max(IW, IH))
 
     def second_opinion():
         """El detector no ha encontrado nada válido: WASB en la misma zona con t-2, t-1, t."""

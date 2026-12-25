@@ -31,6 +31,12 @@ here.*
   balón. En 6 partidos amateur eran entre el 11 y el 51 % de los candidatos. Sale balón durante menos tiempo que antes, porque
   parte era falso. En un partido con un balón de repuesto a la vista aparecieron 11 jugadas que antes tapaba. En los saques se
   guarda el último segundo. Un balón de otro juego que se mueva junto a la banda todavía puede confundirse.
+- **Menos botas confundidas con el balón:** el balón se elige por el camino que sigue, no por el candidato más claro de cada
+  fotograma. En imágenes de dos partidos apartadas para la prueba acierta 70 de 75 (antes 67) y señala otra cosa 4 veces (antes
+  22). La búsqueda con zoom solo acepta lo que aparece donde se esperaba. En 10 minutos de un partido, los pases y pérdidas
+  bajan de 34 a 16: la mayoría de los que se van eran botas, pero 3 o 4 parecían buenos. Aún faltan jugadas reales.
+- **Pequeñas mejoras:** la app explica que el porcentaje de balón cuenta también el juego parado, da un consejo más para grabar
+  (el público, a tu espalda) y la guía de bienvenida ya no tapa la ventana de subir partido.
 - **Menos recuadros falsos:** se descartan los que son anchos y bajos casi todo el tiempo: focos, vallas y gente sentada (hasta
   el 2,4 % de las detecciones en un partido amateur, sin perder ninguno de los 110 jugadores comprobados). La gente de pie junto
   a la banda todavía puede contar como jugador.
@@ -167,6 +173,12 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   ball. In 6 amateur matches they were between 11 and 51% of the candidates. The ball is now located for less time than before,
   because part of it was false. In a match with a spare ball in view, 11 plays it used to hide showed up. For kicks from a
   standing ball, the last second is kept. A ball from another game moving by the touchline can still be mistaken for it.
+- **Fewer boots mistaken for the ball:** the ball is now chosen by the path it follows, not by the clearest candidate in each frame.
+  On held-out images from two matches it gets 70 of 75 right (67 before) and points at something else 4 times (22 before). The
+  zoomed search only accepts what shows up where it was expected. In 10 minutes of one match, passes and turnovers drop from 34
+  to 16: most of those removed were boots, but 3 or 4 looked real. Real plays are still missing.
+- **Small improvements:** the app explains that the ball percentage also counts stoppages, gives one more filming tip
+  (spectators behind you), and the welcome guide no longer covers the upload window.
 - **Fewer false boxes:** boxes that are wide and low almost all the time are dropped: floodlights, fences and seated people (up to
   2.4% of detections in one amateur match, without losing any of the 110 players checked). People standing by the touchline can
   still count as players.

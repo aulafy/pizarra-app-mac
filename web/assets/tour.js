@@ -100,6 +100,7 @@
   let cur = null;
   function place() {
     if (!card) return;
+    if (document.querySelector(".modal-bg:not([hidden])")) return end();   // ha abierto un formulario: la guía no lo tapa (queda en «?»)
     const el = cur && document.querySelector(cur);
     let r;
     if (el) {
