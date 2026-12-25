@@ -160,11 +160,33 @@ def reproject(df: pd.DataFrame, Hs: dict[int, np.ndarray], xcol: str, ycol: str,
 
 
 OUTSIDE_M = 1.0             # mediana de la posición a más de esto por fuera de las líneas = no está jugando
+BANDA_M = 1.5               # pegado a la banda: el 90 % del tiempo a menos de esto
+BANDA_LENTO = ((4.0, 0.25), (10.0, 0.45))      # (segundos a la vista, m/s): quien saca de banda se queda quieto unos segundos, a unos 0,3
+ESQUINA_M = 3.0             # menos ahí: puede ser quien saca el córner
+
+
+def parados_en_banda(dets: pd.DataFrame, fps: float, length: float, width: float) -> set:
+    """Tracks de quien mira el partido desde la banda (público, técnicos, suplentes): siempre pegado a la línea y casi sin moverse.
+    Un extremo también pisa la línea, pero corre por ella o entra. Cuenta solo el tiempo a la vista, y el camino, no la distancia
+    entre extremos: un track unido con un hueco, o que va y viene, no está parado."""
+    d = dets.dropna(subset=["x", "y"])
+    if d.empty:
+        return set()
+    paso = float(np.median(np.diff(np.unique(d["frame"])))) if d["frame"].nunique() > 1 else 1.0
+    d = d.assign(banda=np.minimum(d["y"], width - d["y"]), seg=(d["frame"] // fps).astype(int))
+    g = d.groupby("track_id")
+    visto = g["frame"].nunique() * paso / fps
+    s = d.groupby(["track_id", "seg"])["x"].median().reset_index()                # una posición por segundo: sin el temblor de la caja
+    seguidos = s.groupby("track_id")["seg"].diff() == 1
+    vel = s.groupby("track_id")["x"].diff().abs()[seguidos].groupby(s["track_id"][seguidos]).mean().reindex(visto.index)
+    lento = np.logical_or.reduce([(visto >= t) & (vel < v) for t, v in BANDA_LENTO])
+    si = lento & (g["banda"].quantile(.9) < BANDA_M) & g["x"].median().between(ESQUINA_M, length - ESQUINA_M)
+    return set(si.index[si])
 
 
 def assign_roles_and_teams(dets: pd.DataFrame, half_x: float = 52.5, length: float | None = None,
                            width: float | None = None, colors: dict | None = None,
-                           report: dict | None = None) -> pd.DataFrame:
+                           report: dict | None = None, fps: float | None = None) -> pd.DataFrame:
     """Un rol y un equipo por track (votación sobre todos sus frames)."""
     g = dets.groupby("track_id")
     info = pd.DataFrame({
@@ -196,6 +218,8 @@ def assign_roles_and_teams(dets: pd.DataFrame, half_x: float = 52.5, length: flo
         info = info.drop(index=drop)
         if report is not None:
             report.update(rep)
+    if length and width and fps:                         # después de los árbitros: un «árbitro» de la banda pudo pasar a jugador
+        info = info[~(info.index.isin(parados_en_banda(dets, fps, length, width)) & (info["role_cls"] == PLAYER))].copy()
     info.loc[info["role_cls"] == REFEREE, "team"] = np.nan
 
     # Porteros: su camiseta no se parece a la de su equipo, así que el equipo se decide por posición: es del equipo que
@@ -824,7 +848,7 @@ def compute(dets: pd.DataFrame, ball_raw: pd.DataFrame, homs: pd.DataFrame | Non
         dets = dets[~off]
     meta["referee_check"] = {}
     info = assign_roles_and_teams(dets, half_x=pitch.half, length=pitch.length, width=pitch.width,
-                                  colors=meta.get("track_lab"), report=meta["referee_check"])
+                                  colors=meta.get("track_lab"), report=meta["referee_check"], fps=fps)
 
     if Hs and {"foot_x_px", "foot_y_px"} <= set(dets.columns):
         meta["position_smoothing"] = 2                       # 2 = con la incertidumbre de cada píxel (analytics/suavizado.py)
