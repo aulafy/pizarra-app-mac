@@ -14,6 +14,9 @@ No necesita etiquetas: sirve para cualquier vídeo nuevo.
 """
 from __future__ import annotations
 
+import os
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cv2
@@ -25,6 +28,7 @@ from .fixedcal import line_pixels, segments_for
 GOOD_ADV, BAD_ADV = 0.40, 0.15
 MARCAS_ADV = 0.30         # con el campo marcado a mano y todo lo demás en regla (con_marcas)
 N_FRAMES = 16
+HILOS = min(6, os.cpu_count() or 1)
 
 
 def _samples(pitch, step=0.5):
@@ -124,6 +128,33 @@ def score_frame(img: np.ndarray, H_img2field: np.ndarray, pitch) -> float | None
     P = _samples(pitch)
     q = cv2.perspectiveTransform(P.reshape(-1, 1, 2), Hi).reshape(-1, 2)
     return _score_projected(img, q, pitch)
+
+
+def recorre(video: Path, keys: list[int], puntua, hilos: int = HILOS) -> dict:
+    """{fotograma: puntua(imagen, fotograma)} de los fotogramas `keys` (en orden creciente). El vídeo se lee una vez y en orden; las
+    cuentas se reparten entre hilos: en un partido entero son más de 11.000 fotogramas, y de uno en uno, una hora."""
+    cap = cv2.VideoCapture(str(video))
+    out, cola, cur, ok = {}, deque(), -1, False
+    try:
+        with ThreadPoolExecutor(hilos) as ex:
+            for f in keys:
+                while cur < f:
+                    ok = cap.grab(); cur += 1
+                    if not ok:
+                        break
+                if not ok:
+                    break
+                ok2, img = cap.retrieve()
+                if not ok2:
+                    continue
+                cola.append((f, ex.submit(puntua, img, f)))
+                if len(cola) >= 2 * hilos:                # sin llenar la memoria de imágenes
+                    g, r = cola.popleft(); out[g] = r.result()
+            for g, r in cola:
+                out[g] = r.result()
+    finally:
+        cap.release()
+    return out
 
 
 def score_fixed_frame(img: np.ndarray, cam, pitch) -> float | None:

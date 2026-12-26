@@ -30,7 +30,7 @@ class CalibrationGaps(unittest.TestCase):
         def score(img, *_):
             seen.append(img)
             return .9
-        with patch.object(calib_gate.cv2, 'VideoCapture', Capture), patch.object(calib_gate, 'score_frame', score):
+        with patch.object(calib_check.cv2, 'VideoCapture', Capture), patch.object(calib_gate, 'score_frame', score):
             valid, _ = calib_gate.gate(Path('unused'), hs, None, 10, step_s=1)
         self.assertEqual(seen, [0, 10, 100, 105])
         self.assertEqual(valid, {0, 5, 10, 100, 105})
@@ -38,14 +38,14 @@ class CalibrationGaps(unittest.TestCase):
     def test_bad_neighbor_blocks_uncertain_calibration(self):
         hs = {i: np.eye(3) for i in range(31)}
         scores = {0: .9, 10: None, 20: .0, 30: .9}
-        with patch.object(calib_gate.cv2, 'VideoCapture', Capture), patch.object(calib_gate, 'score_frame', lambda image, *_: scores[image]):
+        with patch.object(calib_check.cv2, 'VideoCapture', Capture), patch.object(calib_gate, 'score_frame', lambda image, *_: scores[image]):
             valid, _ = calib_gate.gate(Path('unused'), hs, None, 10, step_s=1)
         self.assertEqual(valid, {0, 30})
 
     def test_unreadable_video_has_no_valid_frames(self):
         class Broken(Capture):
             def grab(self): return False
-        with patch.object(calib_gate.cv2, 'VideoCapture', Broken):
+        with patch.object(calib_check.cv2, 'VideoCapture', Broken):
             valid, info = calib_gate.gate(Path('unused'), {0: np.eye(3)}, None, 10)
         self.assertEqual(valid, set())
         self.assertEqual(info['checked'], 0)

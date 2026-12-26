@@ -18,13 +18,28 @@ from .panorama import angulos, endereza
 from .trajcal import camera_H
 
 MAX_POR_IMAGEN = 500
+MAX_IMAGENES = 64                                    # con más, las marcas dejan de pesar frente a las líneas
+
+
+def _consulta(D, q) -> np.ndarray:
+    """D en los puntos q (x, y). Por trozos: cv2.remap no admite más de 32.767 de una vez."""
+    q = q.astype(np.float32)
+    return np.concatenate([cv2.remap(D, q[i:i + 30000, :1], q[i:i + 30000, 1:], cv2.INTER_LINEAR).ravel() for i in range(0, len(q), 30000)]
+                          or [np.zeros(0, np.float32)])
+
+
+def _repartidas(fs, siempre) -> list:
+    """Las imágenes marcadas y, hasta MAX_IMAGENES, otras repartidas por todo el vídeo."""
+    otras = [f for f in fs if f not in siempre]
+    n = min(len(otras), max(0, MAX_IMAGENES - (len(fs) - len(otras))))
+    return sorted(set(f for f in fs if f in siempre) | {otras[int(i)] for i in np.linspace(0, len(otras) - 1, n)}) if n < len(otras) else list(fs)
 
 
 class Plano:
     def __init__(self, trazos: dict, sol: dict, hh: int, clics: dict, pitch):
         """`trazos`: {imagen: máscara de líneas (tamaño de trabajo, sin enderezar)}; `clics`: {imagen: [(u, v, x, y)]} enderezados."""
         self.sol, self.hh, self.pitch, self.clics = sol, hh, pitch, clics
-        self.fs = [f for f in sorted(trazos) if f in sol["R"]]
+        self.fs = _repartidas([f for f in sorted(trazos) if f in sol["R"]], set(clics))
         # rótulo de la retransmisión: encendido en el mismo píxel casi siempre, mire donde mire la cámara
         fijo = np.mean([cv2.dilate(trazos[f], np.ones((3, 3), np.uint8)) for f in self.fs], 0) > .6
         if len(self.fs) >= 12 and fijo.any() and fijo.mean() < .02:
@@ -102,7 +117,7 @@ class Plano:
             fuera = ~np.isfinite(xy).all(1) | (xy < -MARGEN + 2).any(1) | (xy[:, 0] > K.L + MARGEN - 2) | (xy[:, 1] > K.W + MARGEN - 2)
             mpp = np.nan_to_num(mpp, nan=1e3, posinf=1e3)
             q = (np.where(fuera[:, None], 0, xy) + MARGEN) / RES
-            d = cv2.remap(K.D, q[:, 0].astype(np.float32).reshape(-1, 1), q[:, 1].astype(np.float32).reshape(-1, 1), cv2.INTER_LINEAR).ravel()
+            d = _consulta(K.D, q)
             s = np.hypot(T, 1.5 * mpp)                       # donde un píxel ocupa metros no se puede exigir más
             e = np.where(fuera, 1., d / np.sqrt(d ** 2 + s ** 2)) * np.minimum(1, 3 * T / np.maximum(mpp, 1e-6)) ** .5
             e = e / np.sqrt(np.maximum(n_im[im], 60))

@@ -12,10 +12,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import cv2
 import numpy as np
 
-from .calib_check import score_frame, score_fixed_frame
+from .calib_check import recorre, score_frame, score_fixed_frame
 
 STEP_S = 0.5
 OK_SCORE = 0.30
@@ -34,21 +33,9 @@ def gate(video: Path, Hs: dict, pitch, fps: float, step_s: float = STEP_S, camer
             keys.append(f)
     if keys[-1] != frames[-1]:
         keys.append(frames[-1])
-    cap = cv2.VideoCapture(str(video))
-    state, cur, ok_img = {}, -1, False
-    for f in keys:
-        while cur < f:
-            ok_img = cap.grab(); cur += 1
-            if not ok_img:
-                break
-        if not ok_img:
-            break
-        ok, img = cap.retrieve()
-        if not ok:
-            continue
-        s = score_fixed_frame(img, camera, pitch) if camera is not None else score_frame(img, np.asarray(Hs[f], float), pitch)
-        state[f] = "nada" if s is None else ("ok" if s >= OK_SCORE else "mala" if s < BAD_SCORE else "dudosa")
-    cap.release()
+    puntos = recorre(video, keys, lambda img, f: score_fixed_frame(img, camera, pitch) if camera is not None
+                     else score_frame(img, np.asarray(Hs[f], float), pitch))
+    state = {f: "nada" if s is None else ("ok" if s >= OK_SCORE else "mala" if s < BAD_SCORE else "dudosa") for f, s in puntos.items()}
     # "sin pruebas" y "dudosa": se heredan del vecino válido más cercano (si lo hay a ≤ 3 s)
     ks = sorted(state)
     lab = {}

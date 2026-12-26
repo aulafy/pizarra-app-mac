@@ -108,8 +108,12 @@ if __name__ == "__main__":
     meta.pop("fixed_camera", None)
 
     cached = np.load(npz) if npz.exists() else None
+    guardado = camera.movimiento_guardado(out / "camera_flow.npz", n_frames) if a.manual and cached is None else None
     if a.reuse_camera and cached is not None and len(cached["M"]) >= n_frames:
         kp_xy, kp_conf, M, ok = (cached[k][:n_frames] for k in ("kp_xy", "kp_conf", "M", "ok"))
+    elif guardado:                                       # el análisis ya midió la cámara: no se recorre el vídeo otra vez
+        M, ok = guardado
+        kp_xy, kp_conf = np.full((n_frames, 32, 2), np.nan, np.float32), np.full((n_frames, 32), np.nan, np.float32)
     else:
         boxes = {f: g[["x1", "y1", "x2", "y2"]].to_numpy() for f, g in dets.groupby("frame")}
         model = None if a.manual else YOLO(str(PITCH_MODEL)).to(a.device)  # en manual basta el flujo óptico

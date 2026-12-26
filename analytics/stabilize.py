@@ -263,7 +263,7 @@ def anchor_quality(video: Path, homs: pd.DataFrame, pitch, fps: float, step_s: f
     círculo y línea de medio campo). Promediando todas, la mediana de una zona mala es mala. Con solo las que encajan
     (peso 1 si ≥ 0,30; 0,3 si ≥ 0,25) llevadas con el movimiento de cámara, en City–Liverpool las calibraciones malas
     en juego bajan del 27 al 12 %. Las no puntuadas pesan 0."""
-    from .calib_check import score_frame
+    from .calib_check import recorre, score_frame
     cols = [f"h{i}" for i in range(9)]
     step = max(1, int(round(step_s * fps)))
     fr = homs["frame"].to_numpy(int)
@@ -273,19 +273,6 @@ def anchor_quality(video: Path, homs: pd.DataFrame, pitch, fps: float, step_s: f
             keys.append(int(f)); last = f
     Hk = {int(r.frame): np.array([getattr(r, c) for c in cols], float).reshape(3, 3)
           for r in homs[homs["frame"].isin(keys)].itertuples()}
-    cap = cv2.VideoCapture(str(video))
-    q, cur, ok = {}, -1, False
-    for f in keys:
-        while cur < f:
-            ok = cap.grab(); cur += 1
-            if not ok:
-                break
-        if not ok:
-            break
-        ok2, img = cap.retrieve()
-        if not ok2:
-            continue
-        s = score_frame(img, Hk[f], pitch)
-        q[f] = 1.0 if (s or 0) >= 0.30 else 0.3 if (s or 0) >= 0.25 else 0.0
-    cap.release()
+    q = {f: 1.0 if (s or 0) >= 0.30 else 0.3 if (s or 0) >= 0.25 else 0.0
+         for f, s in recorre(video, keys, lambda img, f: score_frame(img, Hk[f], pitch)).items()}
     return {int(f): q.get(int(f), 0.0) for f in fr}

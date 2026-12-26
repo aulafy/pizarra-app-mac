@@ -75,6 +75,33 @@ def camera_pass(video: str, pitch_model, boxes_by_frame: dict[int, np.ndarray], 
     return kp_xy, kp_conf, M, ok
 
 
+def movimiento_guardado(npz, n: int):
+    """(M[n,3,3], ok[n]) con el movimiento que ya midió el análisis (camera_flow.npz), sin volver a recorrer el vídeo. Se midió cada
+    `stride` fotogramas: los intermedios se reparten por igual y, multiplicados, dan justo lo medido. None si no llega al final."""
+    try:
+        with np.load(npz) as z:
+            fs, Mz, okz = z["frames"].astype(int), z["M"].astype(float), z["ok"].astype(bool)
+    except (OSError, KeyError, ValueError):
+        return None
+    if len(fs) < 2 or fs[0] > 5 or fs[-1] < 0.98 * n - 5:
+        return None
+    M, ok = np.tile(np.eye(3), (n, 1, 1)), np.zeros(n, bool)
+    for a, b, m, o in zip(fs[:-1], fs[1:], Mz[1:], okz[1:]):
+        if b >= n:
+            break
+        if not o or b <= a:
+            ok[a + 1:b] = True                            # el corte, solo en el fotograma en que se vio
+            continue
+        m = m / m[2, 2]
+        antes = np.eye(3)
+        for j in range(1, b - a + 1):
+            T = np.eye(3) + (m - np.eye(3)) * j / (b - a)
+            M[a + j] = T @ np.linalg.inv(antes); ok[a + j] = True
+            antes = T
+    ok[fs[fs < n][-1] + 1:] = True                        # los últimos sin medir: quietos
+    return M, ok
+
+
 # ---------------------------------------------------------------- resolución offline
 def _grid(w, h):
     """Puntos de imagen donde comparar calibraciones: la mitad inferior (donde está el césped)."""

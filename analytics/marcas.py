@@ -756,6 +756,12 @@ def _situa(clics, sol, hh, L, W, malos):
     return C, Q, float(np.sqrt(np.mean([x ** 2 for x in e.values()]))), error
 
 
+def _n_referencias(segundos: float) -> int:
+    """Cuántas imágenes de referencia: 48 hasta media hora y, a partir de ahí, una cada 37 s. Con 48 en un partido entero quedan a dos
+    minutos una de otra, la luz cambia, no se reconocen entre sí y la solución sale torcida."""
+    return int(np.clip(round(segundos / 60 * 1.6), 48, 160))
+
+
 def _con_panorama(video, marcas, boxes, flujo, pitch, w, h, fps, n_frames, avisa, log, medidas=True, plano_png=None):
     """Cámara que gira sin moverse: el fondo da el giro y el zoom de cada imagen (analytics/panorama.py) y las marcas, con las
     líneas, dónde está. None si el fondo no basta (cámara en mano, cortes de plano)."""
@@ -768,8 +774,8 @@ def _con_panorama(video, marcas, boxes, flujo, pitch, w, h, fps, n_frames, avisa
     marcas = {int(arr[np.argmin(np.abs(arr - f))]): p for f, p in marcas.items()}
     paso = max(1, round(PASO_S * fps / max(1, np.median(np.diff(arr)))))
     fs = sorted(set(arr[::paso].tolist()) | set(marcas) | {int(arr[-1])})
-    refs = set(marcas) | {fs[int(i)] for i in np.linspace(0, len(fs) - 1, min(48, len(fs)))}
-    V, crudas, cap, cur, quiere = {}, {}, cv2.VideoCapture(str(video)), 0, set(fs)
+    refs = set(marcas) | {fs[int(i)] for i in np.linspace(0, len(fs) - 1, min(_n_referencias(n_frames / fps), len(fs)))}
+    V, T, cap, cur, quiere = {}, {}, cv2.VideoCapture(str(video)), 0, set(fs)
     k = w / ANCHO
     with ThreadPoolExecutor(4) as ex:
         cola = []
@@ -779,13 +785,14 @@ def _con_panorama(video, marcas, boxes, flujo, pitch, w, h, fps, n_frames, avisa
                 if ok:
                     cola.append((cur, ex.submit(pn.Vista, img, ANCHO, boxes.get(cur))))
                     if cur in refs:
-                        crudas[cur] = img
+                        T[cur] = ex.submit(trazos, img, boxes.get(cur))
                     if len(cola) > 12:                       # no llenar la memoria de imágenes sin procesar
                         f, t = cola.pop(0)
                         V[f] = t.result()
                     avisa(.6 * cur / max(1, fs[-1]))
             cur += 1
         V.update({f: t.result() for f, t in cola})
+        T = {f: t.result() for f, t in T.items()}
     cap.release()
     fs = [f for f in fs if f in V]
     refs = sorted(refs & set(V))
@@ -800,9 +807,7 @@ def _con_panorama(video, marcas, boxes, flujo, pitch, w, h, fps, n_frames, avisa
     marcas = {f: p for f, p in marcas.items() if f in sol["R"]}
     if sum(int(np.isfinite(np.array(p, float)[:, 2:]).sum()) for p in marcas.values()) < 7:
         return None
-    with ThreadPoolExecutor(3) as ex:
-        T = dict(ex.map(lambda f: (f, trazos(crudas[f], boxes.get(f))), sorted(sol["R"])))
-    crudas.clear()
+    T = {f: T[f] for f in sorted(sol["R"])}
     avisa(.75)
     # El fondo solo fija la focal a medias (un 10 % arriba o abajo le da casi igual): deciden las líneas, con las marcas.
     # Las medidas del campo se ajustan también, salvo que el entrenador haya puesto las suyas.
