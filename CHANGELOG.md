@@ -44,6 +44,8 @@ here.*
   núcleos. En los primeros 7,6 minutos de un partido, de 379 a 169 segundos, con el mismo resultado.
 - **Marcar el campo a mano tarda mucho menos en partidos largos:** se aprovecha el movimiento de la cámara que ya midió el análisis, en
   vez de recorrer el vídeo entero otra vez.
+- **El campo marcado a mano ya sirve para un partido entero:** en vídeos largos las líneas podían salir torcidas porque se comparaban muy
+  pocas imágenes. En un partido de 96 minutos, marcando solo 10 de la primera parte, ahora encajan también en la segunda.
 - **La app dice en qué fase va el análisis en cuanto empieza:** antes, en una fase larga podía seguir enseñando la anterior y parecer
   colgada.
 - **Pequeñas mejoras:** la app explica que el porcentaje de balón cuenta también el juego parado, da un consejo más para grabar
@@ -197,6 +199,8 @@ de balón de Hugging Face; SAM 2.1 (sigue bien a los jugadores, pero es demasiad
   several cores. On the first 7.6 minutes of a match, from 379 to 169 seconds, with the same result.
 - **Marking the pitch by hand is much quicker on long matches:** it reuses the camera movement already measured by the analysis
   instead of going through the whole video again.
+- **A pitch marked by hand now works for a full match:** on long videos the lines could come out skewed because too few frames were
+  compared. On a 96-minute match, marking only 10 minutes of the first half, they now fit in the second half too.
 - **The app shows each analysis step as soon as it starts:** before, during a long step it could keep showing the previous one and
   look stuck.
 - **Small improvements:** the app explains that the ball percentage also counts stoppages, gives one more filming tip

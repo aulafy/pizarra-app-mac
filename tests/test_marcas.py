@@ -127,6 +127,26 @@ class Marcas(unittest.TestCase):
         self.assertIsNone(marcas.calibrar(self.video, {30: self.marcadas[30][:2]}, {}, flujo(), P, W, H, FPS, N, log=lambda *_: None))
 
 
+class Referencias(unittest.TestCase):
+    def test_partido_entero(self):
+        """Con 48 imágenes en 96 minutos no se reconocían entre sí (la luz cambia) y el campo salía torcido."""
+        from analytics.marcas import _n_referencias
+        self.assertEqual([_n_referencias(60 * m) for m in (1, 10, 30)], [48, 48, 48])
+        self.assertGreaterEqual(_n_referencias(60 * 96), 150)
+        self.assertLessEqual(_n_referencias(60 * 300), 160)          # las parejas crecen con el cuadrado
+
+    def test_muchas_lineas(self):
+        """Más de 32.767 puntos de una vez hacían fallar OpenCV y se perdía la calibración."""
+        from analytics.plano import MAX_IMAGENES, _consulta, _repartidas
+        D = np.arange(20, dtype=np.float32).reshape(4, 5)
+        q = np.tile([[1., 2.], [3., 1.]], (20000, 1))
+        np.testing.assert_allclose(_consulta(D, q), np.tile([11., 8.], 20000))
+        self.assertEqual(len(_consulta(D, np.zeros((0, 2)))), 0)
+        self.assertEqual(_repartidas(list(range(50)), {3}), list(range(50)))
+        r = _repartidas(list(range(160)), {5, 77})
+        self.assertEqual(len(r), MAX_IMAGENES); self.assertTrue({5, 77, 0, 159} <= set(r))
+
+
 class ConFondo(unittest.TestCase):
     """Con fondo reconocible: todo el vídeo, aunque falten líneas, y las medidas del campo si no son las de serie."""
 
